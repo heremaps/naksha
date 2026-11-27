@@ -33,7 +33,7 @@ As the format name indicates, this format is object-oriented. All **JBON** data 
 - `Map` _(`Map<Primitive, Any?>`)_: A list of key-value pairs with keys limited to be unique non-null _**primitives**_; values can be any _**unit**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
 - `Dictionary` _(`Map<String, String>`)_: A list of key-value pairs with keys being unique non-null _**strings**_ and values being non-null _**strings**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
 - `TagMap` _(`Map<String, Primitive?>`)_: A list of key-value pairs with keys being unique non-null _**strings**_, and the values being any _**primitive**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
-- `Book` _(`List<Any?>`)_: An addressable array of _**units**_ loaded into context.
+- `Book` _(`List<Any?>`)_: An addressable array of _**units**_ loaded into context, optionally with a parallel array of member names.
 - `Tuple`: A special encoding of a _feature_ being an `Object` with some metadata to cooperate with the [Naksha data model].
 - `TWKB`: An embedded geometry encoded in [Tiny WKB].
 - `Binary`: A special _**unit**_ that encodes a typed binary, so a `byte[]` with metadata.
@@ -189,7 +189,7 @@ All _**units**_ start with a **lead-in** byte, which describes the actual type o
     - tttt=14 / `11ss_1110`: _reserved_
     - tttt=15 / `11ss_1111`: [UTF16 String] _(**Note**: Only ss=`11` is a valid encoding, please read [UTF16 String] section!)_
 
-Technically, the **lead-in** byte can be decoded using one big switch statement with 256 cases (128 negative, 128 positive). The negatives are [String] and [Structures], while the positives are [primitives]. Beware that [primitives] should not be replaced with [references]. Beware that the [String] is a special form of [primitive]. The [string] can only be read at once, therefore, it counts as [primitive], even while technically it consists of multiple subunits being the [UNICODE] code-points.
+Technically, the **lead-in** byte can be decoded using one big switch statement with 256 cases (128 negative, 128 positive). The negatives are [String] and [Structures], while the positives include [primitives] and [references]. Ordinary references can target primitives, including strings. A [string] is a single primitive value even though its payload can contain multiple [UNICODE] code points.
 
 JBON values are always copy-on-write, that means, every modification requires to copy the **JBON**. Therefore, all **JBONs** are immutable _(with one exception, the [Tuple], where the `next_version` can be modified, and it is designed like this)_. Reading a **JBON** requires a cursor that can be used to move through the **JBON** tree. As every _**unit**_ stores its outer size, every _**unit**_ (including all subunits) can be skipped over or entered by moving the cursor past the header. Note that only **strings** or **structures** can be entered, all other values are scalars.
 
@@ -310,17 +310,19 @@ urn:naksha:tn:{database-number}:{catalog-number}:{collection-number}:{feature-nu
 If the version is less than `1` or greater than _MAX_ version _(`9,007,199,254,740,987`)_, then the version is omitted in the stringified tuple-number; All these values actually mean _HEAD_ version _(`9,007,199,254,740,991`)_.
 
 ## Reference
-References are used to relocate _**units**_ into [books]. Every _**unit**_ can be relocated into a [book] using a [reference]. This is true as well for [strings], which have their own format in the [String] section _(they as well have their own section in books!)_. From a decoder perspective, it requires an "enter" instruction, and pushes a return-address to the stack for "leave". In effect, a reference is transparent. A reference redirects to a _**unit**_ stored in one of the four context related [books]; it encodes the index in the [book].
+References relocate _**units**_ into [books]. An ordinary reference addresses a slot in the book's `memberValues` array, regardless of the value's type. This is also the reference format for a whole string. The resolved type is the target's type, so if the reference appears where a string is required, the decoder **MUST** reject a non-string result. An ordinary reference is transparent: a decoder can enter the target and save the return address so it can leave again.
 
-The **lead-in** byte of a reference has the format `0011_bbss`.
+Tiny references `mref4` (`0001_vvvv`) and `gref4` (`0010_vvvv`) encode indices `0–15` into the `members` and `global` books, respectively. Their target can be any value allowed at the use site, including a string.
+
+The **lead-in** byte of a full reference has the format `0011_bbss`.
 
 The `bb` bits encode the [book] into which the reference directs:
 - 0 / `00`: `local`
 - 1 / `01`: `members`
 - 2 / `10`: `global`
-- 3 / `11`: `const` _(reserved for strings)_
+- 3 / `11`: `const`
 
-The `const` [book] does only contain strings, therefore a normal reference into the `const` [book] is not possible. Decoders **MUST**, by definition, resolve all normal references into the `const` [book] to `undefined`. Encoders **MUST NOT** emit normal references into the `const` [book] _(bb=`11`)_.
+An ordinary reference into the `const` [book] resolves to the string at that index. Encoders **MUST NOT** target a reserved or out-of-range slot, and decoders **MUST** report an error for such a reference.
 
 The `ss` bits encode the size of the index:
 - 0 / `00`: + 1 byte unsigned integer _(**ref8**)_
@@ -333,17 +335,14 @@ A reference is fully transparent and does not have any logical representation. A
 ## String
 A string is technically, from the decoder and logical perspective, a single [primitive] value. While technically it consists of code-points, and can include [references] to substrings, and can be referenced from other strings, the decoder should always just expose them as a single Java `Literal` instance.
 
-**JBON** strings are **NOT** encoded using UTF-8, but a special encoding that is smaller and supports [references]. The **lead-in** for a string is `10vv_vvvv`. The value (`vv_vvvv`) stores either the size of the string in byte or a reference:
+**JBON** strings are **NOT** encoded using UTF-8, but a special encoding that supports embedded [string-references]. The **lead-in** for an encoded string is `10vv_vvvv`. The value (`vv_vvvv`) gives the size of its encoded payload in bytes, excluding the lead-in and any following size field:
 
-- `0-57`: The value encodes the size of the string in byte (0-57).
-- `58`: The size is stored biased by 58 in the next byte _(unsigned byte)_, resulting in a value between 58 and 313 _(inclusive)_.
-- `59`: The size is stored unbiased in the next two byte _(unsigned short)_ using big-endian byte-order.
-- `60`: The size is stored unbiased in the next four byte _(unsigned integer)_ using big-endian byte-order.
-- `61`: The next byte _(unsigned byte)_ encodes the book (2-bit) and index (6-bit) where the string can be found.
-- `62`: The next 2 byte _(unsigned short)_, using big-endian byte-order, encodes the book (2-bit) and index (14-bit) where the string can be found.
-- `63`: The next 4 byte _(unsigned integer)_, using big-endian byte-order, encodes the book (2-bit) and index (30-bit) where the string can be found.
+- `0–60`: The payload size is encoded in the lead-in.
+- `61`: The payload size is stored as an unsigned byte biased by 61 (`61–316` inclusive).
+- `62`: The payload size is stored as an unbiased, big-endian `uint16` (`317–65,535`).
+- `63`: The payload size is stored as an unbiased, big-endian `uint32` (`65,536` and above).
 
-Encoders **MUST** choose the smallest width _(i.e. an encoder **MUST NOT** use the two byte size encoding for a size of 57 or less)_.
+Encoders **MUST** choose the smallest size field. To refer to a whole string stored in a book, use an ordinary [reference] instead of a String lead-in.
 
 The code-points are variable encoded like in UTF-8, but shorter _(they are all just 1 to 3 byte long)_. The leading byte of every code-point signals the encoding:
 
@@ -353,8 +352,8 @@ The code-points are variable encoded like in UTF-8, but shorter _(they are all j
   - We can encode code-points between `0` and `2,105,471`, twice the amount needed, because the biggest specified code-point value is `0x10FFFF` _(1,114,111)_.
 - `11_aaabbs`: The value is a [reference] to a sub-string in one of the four books.
   - `s`: The size of the reference.
-    - 0: Small reference, an unsigned 8-bit integer follows, with the index in the string-list of the [book].
-    - 1: Large reference, an unsigned 24-bit integer in big-endian byte-order follows, with the index in the string-list of the [book]. Decoders can read the value as 32-bit integer in big-endian byte-order, then mask the top 8-bit to get the unsigned index.
+    - 0: Small reference, an unsigned 8-bit index into the [book]'s `memberValues` follows.
+    - 1: Large reference, an unsigned 24-bit index into the [book]'s `memberValues` follows in big-endian byte-order. Decoders can read the lead-in and index together as a 32-bit big-endian integer and mask off the top 8 bits.
   - `bb`: The [book] into which the reference directs:
     - 0 / `00`: `local`
     - 1 / `01`: `members`
@@ -372,22 +371,11 @@ Embedded string-references are either two or four bytes. Bits 3, 4 and 5 encode 
 - `111`: Add an underscore (`_`) behind the string _(`11_111_bbs`)_.
 
 ### String-References
-String-references can be embedded into a string to combine strings, where they use a different encoding than regular [references], because they live inside [string] code-point streams; in particular they support only 1- or 3-byte indices from within the string, and may target the `const` [book]; alternatively, they can be direct references.
-
-The direct references are rather simple, they store the book-identifier in the top most two bit, so the sign-bit and the one following:
-
-- 0 / `00`: `local`
-- 1 / `01`: `members`
-- 2 / `10`: `global`
-- 3 / `11`: `const`
-
-The low bits encode the index into the string table of the book. A direct reference is a complete String unit of 2, 3 or 5 bytes, including the lead-in, with no trailing payload or append rule.
-
-As a string-reference consumes 2 to 5 byte, it does not make sense to use a [reference] for every tiny substring. When the data can be encoded at same length or close, we do not want to use string-references. Therefore, we do not encode a string-reference for a string that is not at least 3 byte long in encoded form. This means, a [book] never stores strings being shorter than 3 byte, and rarely strings shorter than 5 byte.
+String-references are embedded in a string's code-point stream. They use 1- or 3-byte indices into the same `memberValues` array as ordinary references, including in the `const` [book]. Since an embedded reference consumes 2 or 4 bytes, it is useful only when it saves space compared to encoding the substring directly.
 
 For embedded string-references the appendable-bits (`aaa`) improve the compression rate, because the encoder will split strings mostly at the defined characters. When this happens, it's a larger reduction, so a 3 byte string plus appendable can potentially be reduced to a 2 byte reference, so compression is 50% instead of just 33%. In that case, even the tiny words can be compressed, for example `he is a good guy` can be compressed from 16 byte to potentially 10 byte _(`he`, `is`, `good`, and `guy` as 2-byte references plus appendable, `a ` as directly encoded characters)_, resulting in a 37.5% reduction. However, this is only true, when the words have many occurrences. Statistical analysis is helpful here.
 
-If a direct or embedded string-reference cannot be resolved, the decoder **MUST** report an error, for example when the book is missing, the index is out of bounds, or the `const` slot is reserved.
+The target of an embedded string-reference **MUST** be a literal string with no embedded string-references. The decoder **MUST** report an error when the book is missing, the index is out of bounds, the `const` slot is reserved, or the target is not a literal string (including `null`, `undefined`, or another reference). The decoder does not coerce values or read `memberNames` to resolve an embedded string-reference. For [logical bytes], the decoded string includes the resolved substring and any appended character.
 
 ### Split
 When strings are split by the encoder, it uses the `BreakIterator` from the [ICU4J] library for that purpose. Pseudocode:
@@ -720,39 +708,37 @@ The layout of a book is as follows:
 |-----------------|--------------------|-----------------------------------------------------------------------|
 | lead_in         | `byte`             | The **lead-in** byte, `11ss_0110`.                                    |
 | byte_size       | `int32`            | The total size of the structure, including the **lead-in**, in bytes. |
-| book_type       | [int]              | The type of the book; 0=`local`, 1=`members`, 2=`global`.             |
-| database_number | [int]?             | The _optional_ database-number of this book.                          |
-| feature_number  | [int]?             | The _optional_ feature-number of this book.                           |
-| id              | [String]?          | The _optional_ identifier of this book.                               |
-| memberNames     | [array]<[string]>? | The _optional_ names of the elements.                                 |
+| book_type       | [int]              | The type of the book; 0=`local`, 1=`members`, 2=`global`.               |
+| database_number | [int]?             | The signed 64-bit numeric part of the database identifier.            |
+| database_id     | [String]?          | The text of the database identifier when its number is negative.     |
+| feature_number  | [int]?             | The signed 64-bit numeric part of the book's feature identifier.      |
+| feature_id      | [String]?          | The text of the feature identifier when its number is negative.      |
+| memberNames     | [array]<[string]>? | The optional names of the members, in slot order.                    |
 |                 |                    |                                                                       |
-| strings         | [array]<[string]>? | All strings, reachable via [string-references].                       |
-| elements        | [array]<[unit]?>?  | All elements, reachable via [references].                             |
+| memberValues    | [array]<[unit]?>   | The single ordered array of member values, possibly empty.           |
 
-- A `global` book must have a valid `database_number` and `feature_number`.
-- The `id` is optional for all books.
-- The explicit or implicit value `undefined` has the same meaning as an explicit `null`; both values signal that the corresponding field is `null`.
-- The `memberNames` is a mandatory field for `members` books, it is optional for all other book types.
+A book header has exactly two valid identifier forms:
 
-Encoders must not encode `global` books without `database_number` or `feature_number`. Decoders should report an error, when they encounter such books.
+1. **Anonymous:** `database_number`, `database_id`, `feature_number`, and `feature_id` are all unset.
+2. **Identified:** Both `database_number` and `feature_number` are set. Each `(number, id)` pair follows the Naksha `Id` representation independently: a negative number **MUST** have its matching textual ID (`Id.textToNumber(id)` equals the number); a non-negative number **MUST NOT** have a textual ID, including when the number is `0`. For a non-negative number, the text can be derived from its decimal representation.
 
-Encoders must not encode `members` books without `memberNames`, the field is optional for all other books. The array must have the same length as the `elements` array. The member-names are the names of the members stored in the `elements` of the book. Beware that the `members` book normally is generated by the storage.
+Encoders **MUST NOT** emit any other combination, and decoders **MUST** reject it. Unset fields are encoded as `null`; a reader treats an explicit `undefined` in a nullable header slot as unset as well. The header slots cannot be omitted from the wire layout because `memberValues` follows them.
 
-The content of a book has two sections: `strings` and `elements`. The `strings` are only reachable via [string-references]; `elements` are reachable via [reference]. Both references use the index in the array, **not the offset** _(the byte-position)_. The `strings` array must only contain [strings] without [string-references]; the encoder must deny encoding of [strings] that contain [string-references] into a book, the decoder must reject these encodings as invalid **JBON**!
+`memberNames` is mandatory for a `members` book and optional for `local` and `global` books. When present it has exactly as many entries as `memberValues`, with one unique, non-null name per slot. Names are metadata, not addressable values. `memberValues` preserves slot order and empty slots; an encoder **MUST NOT** compact them in a storage-provided `members` book.
 
-Beware that the index space is overlapping between [string-references] and normal [references]. So, a normal [reference] to index `0` will read the first _**unit**_ from `elements`, while a [string-reference] to index `0` will read the first string from the `strings`.
+Ordinary [references] and embedded [string-references] use the same zero-based index into `memberValues`, **not** a byte offset. An ordinary reference can resolve a string or any other value allowed at its use site. An embedded string-reference requires a literal string at the target slot. For example, with `memberNames = ["label", "count"]` and `memberValues = ["Main Street", 42]`, either reference form can resolve slot `0`, but only an ordinary reference can resolve slot `1`.
 
 All **JBON**'s have four books used for encoding and decoding, named `local`, `members`, `global`, and `const`. Each book has a specific purpose.
 
-| Book      | Description                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | References                                  |
-|-----------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|---------------------------------------------|
-| `local`   | The `local` book encodes all the data that is accessed via references from the encoded **JBON**. Some things require references, like [Map] encoding, therefore a **JBON** always requires a `local` book.                                                                                                                                                                                                                                                                         | to `local`, `members`, `global` or `const`. |
-| `members` | The `members` book is used by storage-engines to offload data into dedicated places within the storage. For example, when a **JBON** is stored in a database, and some data should be indexed, then this data need to be stored in a dedicated table column. The storage-engine therefore will require the data to be provided in the `members` book. Due to the reference system, that very same data can be embedded in the feature, or not. This is decided by the application. | to `members`, `global` or `const`.          |
-| `global`  | The `global` book is located outside of the **JBON**, it is shared between multiple **JBONs**.                                                                                                                                                                                                                                                                                                                                                                                     | to `global` and `const`.                    |
-| `const`   | The `const` book is hardcoded in the **JBON** specification, as the name suggests it is constant.                                                                                                                                                                                                                                                                                                                                                                                  | to `const` only.                            |
+| Book      | Description | References |
+|-----------|-------------|------------|
+| `local`   | The `local` book holds values used by local references in the encoded **JBON**. It is required only when such references are used. | to `local`, `members`, `global` or `const`. |
+| `members` | The `members` book is used by storage-engines to offload data into dedicated places within the storage. For example, when a **JBON** is stored in a database, and some data should be indexed, then this data need to be stored in a dedicated table column. The storage-engine therefore will require the data to be provided in the `members` book. Due to the reference system, that very same data can be embedded in the feature, or not. This is decided by the application. | to `members`, `global` or `const`. |
+| `global`  | The `global` book is shared between multiple **JBONs**. | to `global` and `const`; a tuple template may also refer to the current tuple's `members` book. |
+| `const`   | The `const` book is a virtual `memberValues` array of predefined strings. It has no encoded header or `memberNames`. Its reserved indices are not valid targets. | none. |
 
 #### Logical Bytes
-A book is transparent and therefore not part of the [logical bytes] of any other [unit]. However, it has [logical bytes] itself, if requested. These are calculated by adding the **lead-in** `1111_0110`, the byte-size as 32-bit BE integer to the [logical bytes], then the `book_type`, `database_number`, `feature_number`, and `id`, followed by the [logical bytes] of the `memberNames` _(can be `null`, but must not be `undefined`)_. Eventually, the [logical bytes] of the `strings` and `elements` are added, in that order. Therefore, the [logical bytes] are very close to the original book, but all child _**units**_ will be unpacked, and the `id` is embedded as [UTF16 string] _(because [logical bytes] always only contain UTF16 strings)_. The [logical bytes] are never truncated, so implicit `undefined` values are encoded as `null`.
+A book is transparent when resolving a reference: only the target value contributes to the referring unit's [logical bytes]. The logical bytes of an explicitly encoded book consist of the **lead-in** `1111_0110`, the total byte-size as a 32-bit big-endian integer, then the logical bytes of `book_type`, `database_number`, `database_id`, `feature_number`, `feature_id`, `memberNames`, and `memberValues`, in that order. Unset fields and `undefined` slots are encoded as `null`, without truncating or compacting the arrays. Textual IDs and other strings use their [UTF16 string] representation.
 
 #### JSON
 The [JSON] serialization is as object with special type property:
@@ -760,15 +746,16 @@ The [JSON] serialization is as object with special type property:
 ```javascript
 var book = {
   "@type": "naksha:book",
-  "id": "{id}", // Only if available
-  "tn": "{tuple-number}", // Only if `db` and `fn` are available
-  "memberNames": [], // Only if `memberNames` is not null or undefined.
-  "strings": [],
-  "elements": []
+  "book_type": 0, // 0=local, 1=members, 2=global
+  "tn": "{tuple-number}", // Only for an identified book.
+  "database_id": "{database-id}", // Only if database_number is negative.
+  "feature_id": "{feature-id}", // Only if feature_number is negative.
+  "memberNames": [], // Omitted if unset.
+  "memberValues": []
 }
 ```
 
-**Note**: The tuple-number can be generated, because the catalog- and collection-numbers, and version are the same for all books. The serialization will be done without version, because books all have version `0`. _(TODO: the fixed catalog-number and collection-number values for the `naksha~admin` / `naksha~books` collection are defined in [`lib-data`](LIB_DATA.md) and will be referenced here once that spec stabilizes.)_
+For an identified book, the tuple-number (`tn`) carries `database_number` and `feature_number`, using the fixed catalog and collection of `naksha~admin` / `naksha~books`. The JSON representation omits the version, because stored books are immutable and have version `0`. An anonymous book has no `tn`, `database_id`, or `feature_id`.
 
 ---
 
@@ -870,13 +857,13 @@ The encoder is allowed to append the `members` [book] and the `global` [book] to
 
 The encoder may explicitly set both appendable [books] to `null`, and they can be implicitly set to `undefined` by truncating the tuple. Trailing books may only be dropped from the end, i.e. `global_book` MUST be dropped before `members_book`. It is an invalid **JBON** if there is a `global` [book] without a `members` [book] before it. An explicit `null` for `members_book` still counts as 'present' for this rule, so a `global_book` MAY follow a `null` `members_book`, and the `global_book` itself MAY be either appended, explicitly `null`, or truncated.
 
-The `feature_number` of the `global` [book] **MUST** match the `global_book_fn` member.
+When a tuple uses a `global` [book], that book **MUST** have an identified header and its `feature_number` **MUST** match the `global_book_fn` member.
 
 The `database_number` of the `global` [book] **MUST** match the `database_number` of the tuple, encoded in the `tn` member, storing the full qualified tuple-number of the tuple.
 
 The `members` [book] is per-tuple and travels with the tuple. This means, the storage need to keep the content of the `members` [book] next to the `tuple` and always read them together. It can embed the members into the tuple, or do something else. For example, in `lib-psql` _(the PostgreSQL implementation of `lib-data` storage API)_ the members are stored as own dedicated columns. So, `lib-psql` will store `feature` _(the actual tuple)_, `fn`, `version`, `global_book_fn`, `next_version`, and `id` as dedicated database columns. If more members are defined for a collection, then `lib-psql` will generate more columns in the storage. This is as well the reason why the encoder always needs the collection specification, because the members are not arbitrary, they **MUST** match exactly the specified ones in the collection definition. However, for the decoder this is not important, the decoder has references in the _feature_ that refer to the member slots, therefore, it does not need any knowledge about the collection. It is able to decode the tuple with only the members [book] provided by the storage.
 
-Some `elements` of the `members` [book] have a pre-defined meaning:
+Some slots in `memberValues` of the `members` [book] have a pre-defined meaning:
 
 | Name             | Path   | Type          | Description                                                                                                                              |
 |------------------|--------|---------------|------------------------------------------------------------------------------------------------------------------------------------------|
@@ -885,6 +872,8 @@ Some `elements` of the `members` [book] have a pre-defined meaning:
 | `next_version`   | `nv`   | [uint56]      | The next version of the tuple; if the tuple is in _HEAD_ state the value will be `9_007_199_254_740_991L`.                               |
 | `id`             | `id`   | [String]?     | The _optional_ identifier of this tuple; a string when the feature-number is negative; `null` when the feature-number is positive (≥ 0). |
 | ...              | ...    | [indexable]?  | All custom members appended starting here, types **MUST** be [indexable].                                                                |
+
+The named `id` slot above identifies the tuple's feature. It is separate from the optional `feature_id` in a Book header, which identifies the book itself.
 
 The `next_version` MUST be encoded as [uint56] _(**lead-in** `0000_1101`)_, so it can be patched in place without changing the byte size of the tuple.
 
@@ -1108,16 +1097,18 @@ object lead-in        (1 byte)   <-- root {…}
 = 73 byte
 ```
 
-So 73 byte per feature. Two features (146 byte) plus the array wrapper (lead-in + size = 2 byte) = **148 byte** of payload, wrapped in an array structure (lead-in + byte_size = 2 byte) = **150 byte** total. Compared to 195 byte [JSON], a saving of around **23%**, which is what you would also expect from [CBOR]. Not impressive — the binary is just more compact than text.
+Two features at 73 bytes each plus the 2-byte array header total **148 bytes**. Compared to 195 bytes of [JSON], that saves about **24%**.
 
 ### Medium compression: shared `local` book
-A **JBON** encoder can detect that both features share the same keys and values, and lift them into a `local` [book]. The book is embedded next to the features:
+A **JBON** encoder can detect that both features share the same keys and values, and lift them into a `local` [book]. This example counts the shared book once and assumes it is available in the decoding context for both features:
 
 ```
-book lead-in          (1 byte)   <-- local book (db, fn, id all truncated via byte_size)
+book lead-in          (1 byte)
   byte_size           (1 byte)
-  strings array lead-in (1 byte)
-    byte_size           (1 byte)
+  book_type: local    (1 byte)
+  identifier fields   (4 bytes)  <-- four nulls (anonymous book)
+  memberNames: null   (1 byte)
+  memberValues header (2 bytes)
     "id"                (3 byte)
     "type"              (5 byte)
     "Feature"           (8 byte)
@@ -1126,59 +1117,62 @@ book lead-in          (1 byte)   <-- local book (db, fn, id all truncated via by
     "residential"       (12 byte)
     "maxSpeed"          (9 byte)
     "oneway"            (7 byte)
-= 1+1+1+1+3+5+8+11+8+12+9+7
-= 67 byte
+= 1+1+1+4+1+2+3+5+8+11+8+12+9+7
+= 73 bytes
 ```
 
-Each feature can now reference the shared strings instead of embedding them. Using tiny [references] _(`mref4`, 1 byte each)_ where possible and `ref8` _(2 byte)_ otherwise:
+Each feature can reference the shared strings using ordinary two-byte `ref8` [references] to slots `0–7` in `local.memberValues`:
 
 ```
 object lead-in        (1 byte)   <-- root {…}
   byte_size           (1 byte)
-  ref "id"            (1 byte)   <-- mref4 to index 0
+  ref "id"            (2 bytes)  <-- local slot 0
   string "f1"         (3 byte)   <-- per-feature, not shared
-  ref "type"          (1 byte)   <-- mref4
-  ref "Feature"       (1 byte)   <-- mref4
-  ref "properties"    (1 byte)   <-- mref4
+  ref "properties"    (2 bytes)
   object lead-in      (1 byte)   <-- properties {…}
     byte_size         (1 byte)
-    ref "highway"     (1 byte)   <-- mref4
-    ref "residential" (1 byte)   <-- mref4
-    ref "maxSpeed"    (1 byte)   <-- mref4
+    ref "highway"     (2 bytes)
+    ref "residential" (2 bytes)
+    ref "maxSpeed"    (2 bytes)
     int8 50           (2 byte)
-    ref "oneway"      (1 byte)   <-- mref4
+    ref "oneway"      (2 bytes)
     boolean false     (1 byte)
-= 1+1+1+3+1+1+1+1+1+1+1+1+2+1+1
-= 18 byte
+  ref "type"          (2 bytes)
+  ref "Feature"       (2 bytes)
+= 1+1+2+3+2+1+1+2+2+2+2+2+1+2+2
+= 26 bytes
 ```
 
-So per feature 18 byte. Two features (36 byte) plus the `local` [book] (67 byte) plus the array wrapper (2 byte) = **105 byte** of payload, wrapped in an array structure (2 byte) = **107 byte** total. That is **45% smaller** than [JSON] (195 byte), and crucially the saving grows with the number of features: at 100 features the book amortises over 100 × 18 + 67 + 2 ≈ 1869 byte, vs. ~9700 byte of [JSON] — an **81% reduction**.
+Two features at 26 bytes each, the 73-byte `local` [book], and the 2-byte array header total **127 bytes**, about **35% smaller** than [JSON]. At 100 features, the same book is counted once: 100 × 26 + 73 + 3 = 2,676 bytes, about **72% smaller** than [JSON].
 
-### Large compression: shared `global` book with template
-If a `global` [book] is provided that defines a template _feature_ — i.e. an [Object] with `type:"Feature"`, `properties.highway:"residential"`, `properties.maxSpeed:50`, `properties.oneway:false` as default values — then a feature that matches the template only needs to encode a reference to that template plus its own `id`. The decoder merges the template defaults with the explicitly encoded key-value pairs, so the resulting object appears as if all properties were present in the binary:
+### Large compression: shared `global` book with an object
+An external `global` [book] can store the entire shared `properties` object in `memberValues[0]` and the strings `"id"`, `"properties"`, `"type"`, and `"Feature"` in slots `1–4`. All five values can be addressed with one-byte `gref4` references. Each feature still carries its own `id`:
 
 ```
 object lead-in        (1 byte)   <-- root {…}
   byte_size           (1 byte)
-  ref to properties   (2 byte)   <-- ref8 into global book of shared properties
-  ref "id"            (1 byte)   <-- mref4
+  ref "id"            (1 byte)
   string "f1"         (3 byte)
-= 1+1+2+1+3
-= 8 byte
+  ref "properties"    (1 byte)
+  ref to object       (1 byte)   <-- gref4 to global slot 0
+  ref "type"          (1 byte)
+  ref "Feature"       (1 byte)
+= 1+1+1+3+1+1+1+1
+= 10 bytes
 ```
 
-So per feature 8 byte. Two features (16 byte) plus array wrapper (2 byte) = **18 byte** of payload, wrapped in an array structure (2 byte) = **20 byte** total, while the `global` [book] is **not** part of the file (it is shared across features, possibly across whole collections). This is a **90% reduction** vs. [JSON] (195 byte) — and the ratio improves further as more features share the same template.
-
-At 1,000,000 such features, [JSON] would be roughly 96 MB, while **JBON** with a shared `global` [book] would be roughly **8 MB**, regardless of where the [book] is stored. The `global` [book] itself is small _(a few hundred bytes for this example)_ and is loaded once into the decoder.
+Two features at 10 bytes each plus the 2-byte array header total **22 bytes**, about **89% smaller** than [JSON], excluding the external `global` [book]. The book is loaded once and can be shared across features or collections.
 
 ### Comparing the three levels
 
 | Encoding                   | Per feature | 2 features total | 1,000,000 features | Reduction (2 features) | Reduction (1M features) |
 |----------------------------|------------:|-----------------:|-------------------:|-----------------------:|------------------------:|
-| [JSON]                     |     96 byte |         195 byte |             ~96 MB |                     0% |                      0% |
-| **JBON** _(no book)_       |     73 byte |         150 byte |             ~73 MB |                    23% |                     24% |
-| **JBON** _(`local` book)_  |     18 byte |         107 byte |             ~18 MB |                    45% |                     81% |
-| **JBON** _(`global` book)_ |      8 byte |          20 byte |              ~8 MB |                    90% |                     92% |
+| [JSON]                     |    96 bytes |        195 bytes |             ~97 MB |                     0% |                      0% |
+| **JBON** _(no book)_       |    73 bytes |        148 bytes |             ~73 MB |                    24% |                     25% |
+| **JBON** _(`local` book)_  |    26 bytes |        127 bytes |             ~26 MB |                    35% |                     73% |
+| **JBON** _(`global` book)_ |    10 bytes |         22 bytes |             ~10 MB |                    89% |                     90% |
+
+The million-feature estimates assume IDs remain the same size as in the two-feature example.
 
 The decisive observation is that none of these levels require a different decoder or a different format version; they all use the same **JBON** binary format. The encoder picks the level it wants, the decoder is oblivious.
 
@@ -1194,11 +1188,11 @@ The best is, that this allows storages to index the data, as long as they have t
 Clearly, we could somehow add dictionaries and text encoding to [CBOR] using [tags](https://www.rfc-editor.org/rfc/rfc8949.html#name-tagging-of-items), but it would be a proprietary extension and therefore anyway force us to do our own implementations. It would ultimately make [CBOR] so incompatible with what the rest of the world does, that there seems to be no advantage in this solution, when compared to creating our own binary encoding.
 
 ## Const
-The `const` [book] is a special [book] which is not encoded in binary form. It is a hardcoded array of strings, being part of the specification. It contains only strings that are commonly used, so that they do not have to be encoded into the binary or other [books], but can be just referenced by their index in the `const` book. This saves space and makes encoding more efficient.
+The `const` [book] is not encoded in binary form. Its `memberValues` is the hardcoded array of widely used strings defined below. An ordinary [reference] addresses a whole `const` string; an embedded [string-reference] can include one as part of a larger string.
 
 New constants can only be added in new **JBON** versions, to avoid breaking existing decoders.
 
-All numbers in the `Number` column are **decimal** indices into the `const` book. Entries are grouped by ranges; gaps are _reserved_ for future additions; decoders encountering _reserved_ references should report an error.
+All numbers in the `Number` column are **decimal** indices into the `const` book. Entries are grouped by ranges; gaps are _reserved_ for future additions. Decoders **MUST** report an error for an ordinary or embedded reference to a reserved or out-of-range index.
 
 | Number | Const                      | Value                      | Description                                                                                                                 |
 |--------|----------------------------|----------------------------|-----------------------------------------------------------------------------------------------------------------------------|
@@ -1272,7 +1266,7 @@ All numbers in the `Number` column are **decimal** indices into the `const` book
 | `101`  | `GZIP`                     | `GZIP`                     | The binary is [GZIP] compressed.                                                                                            |
 | `102`  | `LZ4`                      | `LZ4`                      | The binary is [LZ4] compressed.                                                                                             |
 
-Indices `103` through `255` are _reserved_ for future additions; decoders encountering them MUST report an error. A valid direct string-reference is `BD D4`, which resolves to `const[20]` (`"UTF-8"`).
+Indices `103` through `255` are _reserved_ for future additions. For example, `3C 14` is an ordinary `ref8` to `const[20]` (`"UTF-8"`).
 
 ## Java
 This section documents the Java API for **JBON**.
@@ -1709,6 +1703,7 @@ The following changes are introduced in version 2 of this specification, compare
 - The dictionaries have been renamed into `books`.
   - This is as well strongly linked to the _logical bytes_, without them, it would be rather as useless as the dictionary, which effectively only stored strings.
   - So, books now really store deep structures and allow deduplication of whole objects in a standardized simplified way!
+  - All references address one `memberValues` array per book. `memberNames` is parallel metadata, and the optional book identity uses two Naksha `Id` pairs.
 - Improved the way some values are encoded
   - So, add `uint56` and `uint24`, which are useful as they allocate a fixed space, which again simplifies encoders.
 - Added the `Tuple` structure, which is a special wrapper for an `Object`, which is used to exchange data between services and storages.
