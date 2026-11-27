@@ -9,7 +9,7 @@ import kotlin.test.assertEquals
 class JbBulkCompactionTest {
   @Test
   fun compactionPreservesMappedOffsetsAndBoundarySizedStrings() {
-    for (length in listOf(0, 1, 60, 61, 316, 317, 65535, 65536)) {
+    for (length in listOf(0, 1, 57, 58, 313, 314, 65535, 65536)) {
       val text = "x".repeat(length)
       val feature = AnyObject().apply { setRaw("id", "bulk"); setRaw("text", text) }
       val expected = JbEncoder2().buildTupleFromMap(feature)

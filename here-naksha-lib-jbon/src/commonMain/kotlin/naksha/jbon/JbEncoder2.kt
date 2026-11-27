@@ -404,11 +404,11 @@ open class JbEncoder2(var global: IBook? = null) : Binary() {
 
     private fun writeStringHeader(view: BinaryView, offset: Int, size: Int): Int {
         require(size >= 0) { "The string must not have a size less than zero: $size" }
-        if (size <= 60) {
+        if (size < JB2_STRING_SIZE_BIAS) {
             view.setInt8(offset, (JB2_CLASS_STRING or size).toByte())
             return offset + 1
         }
-        if (size <= 316) { // 255 + 61
+        if (size <= JB2_STRING_SIZE_BYTE_MAX) {
             view.setInt8(offset, (JB2_CLASS_STRING or JB2_STRING_SIZE_BYTE).toByte())
             view.setInt8(offset + 1, (size - JB2_STRING_SIZE_BIAS).toByte())
             return offset + 2
@@ -453,6 +453,71 @@ open class JbEncoder2(var global: IBook? = null) : Binary() {
         return start
     }
 
+    /** Return the width of a direct string-reference payload, excluding the lead-in. @since 3.0 */
+    private fun directStringRefWidth(index: Int): Int = when (index) {
+        in 0..JB2_STRING_REF_INDEX6 -> 1
+        in 0..JB2_STRING_REF_INDEX14 -> 2
+        in 0..JB2_STRING_REF_INDEX30 -> 4
+        else -> Int.MAX_VALUE
+    }
+
+    /** Write a direct reference to the selected book's string table. @since 3.0 */
+    private fun writeDirectStringRef(index: Int, book: Int): Int {
+        val start = end
+        when (directStringRefWidth(index)) {
+            1 -> {
+                writeInt8((JB2_CLASS_STRING or JB2_STRING_REF_BYTE).toByte())
+                writeInt8(((book shl 6) or index).toByte())
+            }
+            2 -> {
+                writeInt8((JB2_CLASS_STRING or JB2_STRING_REF_SHORT).toByte())
+                writeInt16(((book shl 14) or index).toShort())
+            }
+            4 -> {
+                writeInt8((JB2_CLASS_STRING or JB2_STRING_REF_INT).toByte())
+                writeInt32((book shl 30) or index)
+            }
+            else -> throw illegalState("Invalid direct string reference index: $index")
+        }
+        return start
+    }
+
+    /** Try an exact book match before splitting text. Return -1 if there is no suitable reference. @since 3.0 */
+    private fun writeExactStringRef(string: String): Int {
+        // The UTF-16 length is a cheap lower bound on the number of literal payload bytes.
+        if (string.length < 3) return -1
+        var index = JbConstStrings.indexOf(string)
+        var book = JB2_BOOK_CONST
+        var width = directStringRefWidth(index)
+        if (width > 1) {
+            val globalIndex = global?.indexOfString(string) ?: -1
+            val globalWidth = directStringRefWidth(globalIndex)
+            if (globalWidth < width) {
+                index = globalIndex
+                book = JB2_BOOK_GLOBAL
+                width = globalWidth
+            }
+        }
+        if (width > 1) {
+            val localIndex = localDictByName?.get(string) ?: -1
+            val localWidth = directStringRefWidth(localIndex)
+            if (localWidth < width) {
+                index = localIndex
+                book = JB2_BOOK_LOCAL
+                width = localWidth
+            }
+        }
+        if (width > string.length) return -1
+        return writeDirectStringRef(index, book)
+    }
+
+    /** Encode an exact reference if available; optionally try embedded substring compression. @since 3.0 */
+    private fun encodeStringValue(string: String): Int {
+        if (global != null) return encodeText(string)
+        val ref = writeExactStringRef(string)
+        return if (ref >= 0) ref else encodeString(string)
+    }
+
     /**
      * Write a string-reference inside a string code-point stream.
      * @param offset The offset at which to write.
@@ -489,19 +554,18 @@ open class JbEncoder2(var global: IBook? = null) : Binary() {
      * @return The offset of the value written.
      */
     fun encodeText(string: String): Int {
+        val ref = writeExactStringRef(string)
+        if (ref >= 0) return ref
         val sb = StringBuilder()
         val start = end
         val global = this.global
-        val headerReservedSize = 1 + when (string.length * 3) {
-            in 0..60 -> 0
-            in 61..316 -> 1
-            in 317..65535 -> 2
-            else -> 4
-        }
-        var pos = end + headerReservedSize
+        // Reserve the largest header: an embedded reference can be wider than the literal word.
+        val bodyStart = start + 5
+        var pos = bodyStart
         var i = 0
         var wordStart = -1
         char_loop@ while (i < string.length) {
+            val charStart = i
             val hi = string[i++]
             val unicode: Int = if (i < string.length && hi.isHighSurrogate()) {
                 val lo = string[i++]
@@ -536,9 +600,11 @@ open class JbEncoder2(var global: IBook? = null) : Binary() {
                                     JbDecoder2.readSubstring(this, wordStart, reversePos, sb)
                                     val prefix = sb.toString()
                                     val pidx = global.indexOfString(prefix)
-                                    if (pidx >= 0) {
+                                    if (pidx in 0..JB2_MASK_24_LOW) {
+                                        // This word is ASCII. Translate its binary suffix length back to the input index.
+                                        val wordEnd = if (isWordCode) i else charStart
+                                        i = wordEnd - (pos - (reversePos + 1))
                                         pos = encodeStringRef(wordStart, pidx, JB2_REF_BOOK_GLOBAL, JB2_ADD_COLON)
-                                        i = reversePos + 1
                                         wordStart = -1
                                         continue@char_loop
                                     }
@@ -549,12 +615,14 @@ open class JbEncoder2(var global: IBook? = null) : Binary() {
                             book = JB2_REF_BOOK_GLOBAL
                         }
                     }
-                    if (index < 0) {
+                    if (index !in 0..JB2_MASK_24_LOW) {
                         index = addToLocalDictionary(subString)
                         book = JB2_REF_BOOK_LOCAL
                     }
-                    check(index >= 0)
-                    val add = when (unicode) {
+                    if (isWordCode && wordStart == bodyStart && directStringRefWidth(index) <= size) {
+                        return writeDirectStringRef(index, book ushr 2)
+                    }
+                    val add = if (isWordCode) JB2_ADD_NOTHING else when (unicode) {
                         ' '.code -> JB2_ADD_SPACE
                         '.'.code -> JB2_ADD_DOT
                         ':'.code -> JB2_ADD_COLON
@@ -564,23 +632,25 @@ open class JbEncoder2(var global: IBook? = null) : Binary() {
                         '_'.code -> JB2_ADD_UNDERSCORE
                         else -> JB2_ADD_NOTHING
                     }
-                    pos = encodeStringRef(wordStart, index, book, add)
+                    if (index in 0..JB2_MASK_24_LOW) {
+                        pos = encodeStringRef(wordStart, index, book, add)
+                        if (isWordCode || add > 0) {
+                            wordStart = -1
+                            continue@char_loop
+                        }
+                    } else if (isWordCode) {
+                        break@char_loop
+                    }
                     wordStart = -1
-                    if (add > 0 || i == string.length) continue
                 }
                 wordStart = -1
             }
             pos = writeUnicode(this, pos, unicode)
         }
-        val size = pos - start - headerReservedSize
-        var source = start + headerReservedSize
-        var target = writeStringHeader(this, start, size)
-        if (target < source) {
-            val count = pos - source
-            moveBytes(source, target, count)
-            pos = target + count
-        }
-        end = pos
+        val size = pos - bodyStart
+        val target = writeStringHeader(this, start, size)
+        if (target < bodyStart) moveBytes(bodyStart, target, size)
+        end = target + size
         return start
     }
 
@@ -674,25 +744,15 @@ open class JbEncoder2(var global: IBook? = null) : Binary() {
     fun endMap(start: Int): Int = endStruct(JB2_STRUCT_MAP, start)
 
     /**
-     * Write an object key. Uses the global book reference if available, otherwise interns the key
-     * into the local book and writes a local reference. Keys are book references, never inline
-     * strings, mirroring the JBON1 behaviour.
+     * Write an object key using an exact string reference where available, or intern it in the local string table.
      * @param key The key to write.
      * @return The offset of the key written.
      */
     fun writeKey(key: String): Int {
-        val start = end
-        val global = this.global
-        if (global != null) {
-            val index = global.indexOfString(key)
-            if (index >= 0) {
-                encodeRef(index, JB2_REF_BOOK_GLOBAL)
-                return start
-            }
-        }
+        val ref = writeExactStringRef(key)
+        if (ref >= 0) return ref
         val index = addToLocalDictionary(key)
-        encodeRef(index, JB2_REF_BOOK_LOCAL)
-        return start
+        return writeDirectStringRef(index, JB2_BOOK_LOCAL)
     }
 
     // -----------------------------------------------------------------------
@@ -867,8 +927,8 @@ open class JbEncoder2(var global: IBook? = null) : Binary() {
         }
         when (value) {
             null -> encodeNull()
-            is Char -> if (global != null) encodeText(value.toString()) else encodeString(value.toString())
-            is String -> if (global != null) encodeText(value) else encodeString(value)
+            is Char -> encodeStringValue(value.toString())
+            is String -> encodeStringValue(value)
             is Boolean -> encodeBool(value)
             is Byte -> encodeInt32(value.toInt())
             is Short -> encodeInt32(value.toInt())
