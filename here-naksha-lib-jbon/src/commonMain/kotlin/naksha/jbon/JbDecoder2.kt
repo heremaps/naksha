@@ -96,6 +96,7 @@ open class JbDecoder2(var globalBook: IBook? = null, var membersBook: IBook? = n
         /**
          * Read a string body (no header) from `[offset,end)` into [sb], resolving string-references
          * against the supplied books.
+         * @since 3.0
          */
         @JvmStatic
         internal fun readSubstring(
@@ -105,31 +106,29 @@ open class JbDecoder2(var globalBook: IBook? = null, var membersBook: IBook? = n
             sb: StringBuilder,
             globalBook: IBook? = null,
             localStrings: List<String>? = null,
-            memberBook: IBook? = null
+            memberBook: IBook? = null,
+            allowReferences: Boolean = true
         ) {
             var i = offset
             while (i < end) {
                 val lead = view.getInt8(i).toInt() and 0xff
                 if (lead and JB2_SREF_PREFIX_MASK == JB2_SREF) { // 11_aaa_bbs string-reference
+                    if (!allowReferences) throw illegalState("Embedded string reference in the book's string table at offset $i")
                     val sizeBit = lead and JB2_SREF_SIZE_MASK
                     val index: Int
                     if (sizeBit == JB2_SREF_SIZE_SMALL) {
+                        if (end - i < 2) throw illegalState("Truncated embedded string reference at offset $i")
                         index = view.getInt8(i + 1).toInt() and 0xff
                         i += 2
                     } else {
+                        if (end - i < 4) throw illegalState("Truncated embedded string reference at offset $i")
                         val hi = view.getInt8(i + 1).toInt() and 0xff
                         val lo = view.getInt16(i + 2).toInt() and 0xffff
                         index = (hi shl 16) or lo
                         i += 4
                     }
                     val bb = (lead and JB2_SREF_BOOK_MASK) ushr JB2_SREF_BOOK_SHIFT
-                    val s = when (bb) {
-                        JB2_BOOK_GLOBAL -> globalBook?.getStringAt(index)
-                        JB2_BOOK_LOCAL -> localStrings?.get(index)
-                        JB2_BOOK_MEMBERS -> memberBook?.getStringAt(index)
-                        else -> null // const book holds no addressable strings here
-                    }
-                    if (s != null) sb.append(s)
+                    sb.append(resolveStringReference(bb, index, globalBook, localStrings, memberBook))
                     val add = (lead and JB2_SREF_ADD_MASK) ushr JB2_SREF_ADD_SHIFT
                     val ch = JB2_ADD_CHAR[add]
                     if (ch != 0) sb.append(ch.toChar())
@@ -147,6 +146,23 @@ open class JbDecoder2(var globalBook: IBook? = null, var membersBook: IBook? = n
                 }
             }
         }
+
+        /** Resolve an index in a book's string table, not its element table. @since 3.0 */
+        private fun resolveStringReference(
+            book: Int,
+            index: Int,
+            globalBook: IBook?,
+            localStrings: List<String>?,
+            memberBook: IBook?,
+        ): String = when (book) {
+            JB2_BOOK_LOCAL -> (localStrings ?: throw illegalState("Missing local string book")).getOrNull(index)
+                ?: throw illegalState("Invalid local string index: $index")
+            JB2_BOOK_MEMBERS -> (memberBook ?: throw illegalState("Missing members string book")).getStringAt(index)
+                ?: throw illegalState("Invalid members string index: $index")
+            JB2_BOOK_GLOBAL -> (globalBook ?: throw illegalState("Missing global string book")).getStringAt(index)
+                ?: throw illegalState("Invalid global string index: $index")
+            else -> JbConstStrings[index] ?: throw illegalState("Invalid or reserved const string index: $index")
+        }
     }
 
     /**
@@ -160,6 +176,7 @@ open class JbDecoder2(var globalBook: IBook? = null, var membersBook: IBook? = n
         v.view = Platform.newDataView(bytes)
         v.end = bytes.size
         this.view = v
+        this.localStrings = null
         this.end = bytes.size
         this.offset = skipHeader(v, 0)
         return this
@@ -229,20 +246,25 @@ open class JbDecoder2(var globalBook: IBook? = null, var membersBook: IBook? = n
         }
     }
 
-    private fun stringUnitSize(at: Int): Int {
-        val sizeField = leadIn(at) and JB2_STRING_SIZE_MASK
-        return when (sizeField) {
-            JB2_STRING_SIZE_BYTE -> 2 + (view.getInt8(at + 1).toInt() and 0xff) + JB2_STRING_SIZE_BIAS
-            JB2_STRING_SIZE_SHORT -> 3 + (view.getInt16(at + 1).toInt() and 0xffff)
-            JB2_STRING_SIZE_INT -> 5 + view.getInt32(at + 1)
-            else -> 1 + sizeField
+    private fun stringUnitSize(at: Int, format: Int = leadIn(at) and JB2_STRING_SIZE_MASK, limit: Int = view.end): Int {
+        val headerSize = stringHeaderSize(format)
+        val remaining = limit - at - headerSize
+        if (remaining < 0) throw illegalState("Truncated JBON2 string header at offset $at")
+        if (format >= JB2_STRING_REF_BYTE) return headerSize
+        val size = when (format) {
+            JB2_STRING_SIZE_BYTE -> (view.getInt8(at + 1).toInt() and 0xff) + JB2_STRING_SIZE_BIAS
+            JB2_STRING_SIZE_SHORT -> view.getInt16(at + 1).toInt() and 0xffff
+            JB2_STRING_SIZE_INT -> view.getInt32(at + 1)
+            else -> format
         }
+        if (size < 0 || size > remaining) throw illegalState("Invalid JBON2 string payload size at offset $at")
+        return headerSize + size
     }
 
-    private fun stringHeaderSize(at: Int): Int = when (leadIn(at) and JB2_STRING_SIZE_MASK) {
-        JB2_STRING_SIZE_BYTE -> 2
-        JB2_STRING_SIZE_SHORT -> 3
-        JB2_STRING_SIZE_INT -> 5
+    private fun stringHeaderSize(format: Int): Int = when (format) {
+        JB2_STRING_SIZE_BYTE, JB2_STRING_REF_BYTE -> 2
+        JB2_STRING_SIZE_SHORT, JB2_STRING_REF_SHORT -> 3
+        JB2_STRING_SIZE_INT, JB2_STRING_REF_INT -> 5
         else -> 1
     }
 
@@ -311,11 +333,21 @@ open class JbDecoder2(var globalBook: IBook? = null, var membersBook: IBook? = n
         }
     }
 
-    private fun decodeStringAt(at: Int): String {
-        val hs = stringHeaderSize(at)
-        val total = stringUnitSize(at)
+    private fun decodeStringAt(at: Int, allowReferences: Boolean = true, limit: Int = view.end): String {
+        val format = leadIn(at) and JB2_STRING_SIZE_MASK
+        val total = stringUnitSize(at, format, limit)
+        if (format >= JB2_STRING_REF_BYTE) {
+            if (!allowReferences) throw illegalState("Direct string reference in the book's string table at offset $at")
+            val packed = when (format) {
+                JB2_STRING_REF_BYTE -> (view.getInt8(at + 1).toInt() and 0xff) shl 24
+                JB2_STRING_REF_SHORT -> (view.getInt16(at + 1).toInt() and 0xffff) shl 16
+                else -> view.getInt32(at + 1)
+            }
+            val index = (packed and JB2_STRING_REF_INDEX30) ushr ((5 - total) * 8)
+            return resolveStringReference(packed ushr 30, index, globalBook, localStrings, membersBook)
+        }
         val sb = StringBuilder()
-        readSubstring(view, at + hs, at + total, sb, globalBook, localStrings, membersBook)
+        readSubstring(view, at + stringHeaderSize(format), at + total, sb, globalBook, localStrings, membersBook, allowReferences)
         return sb.toString()
     }
 
@@ -397,8 +429,8 @@ open class JbDecoder2(var globalBook: IBook? = null, var membersBook: IBook? = n
             p += unitSize(p)
         }
         while (p < contentEnd) {
-            val s = decodeValueAt(p)
-            strings.add(s?.toString() ?: "")
+            if (leadIn(p) and JB2_CLASS_MASK != JB2_CLASS_STRING) throw illegalState("Invalid string table entry at offset $p")
+            strings.add(decodeStringAt(p, allowReferences = false, limit = contentEnd))
             p += unitSize(p)
         }
         localStrings = strings

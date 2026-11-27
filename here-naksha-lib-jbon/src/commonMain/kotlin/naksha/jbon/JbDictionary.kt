@@ -116,7 +116,8 @@ class JbDictionary(override val bookType: BookType = BookType.LOCAL_BOOK,) : JbS
     }
 
     override fun getStringAt(index: Int): String? {
-        TODO("Not yet implemented")
+        ensure(index)
+        return content.getOrNull(index)
     }
 
     override fun getAllWithHash(hash: Int): List<DictEntry> {

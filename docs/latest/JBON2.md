@@ -165,9 +165,7 @@ All _**units**_ start with a **lead-in** byte, which describes the actual type o
   - `0101_vvvv`: integer, (`-16 .. -1`) _(**int4**)_, therefore `vvvv` = 0 / `0000` encodes as -16, aso.
   - `0110_vvvv`: float, (`0.0 .. 15.0`) _(**float4**)_, therefore `vvvv` = 0 / `0000` encodes as 0.0, aso.
   - `0111_vvvv`: float, (`-16.0 .. -1.0`) _(**float4**)_, therefore `vvvv` = 0 / `0000` encodes as -16.0, aso.
-- `10`: [string]
-  - `10ss_ssss`: size 0-60, 61=uint8, 62=uint16, 63=uint32
-    - If the size is not embedded (61-63), then the size follows the **lead-in**, encoded as 1, 2 or 4 byte biased unsigned integer (biased by 61), BE encoded.
+- `10vv_vvvv`: [String]
 - `11`: structure
   - `11ss_tttt`
     - ss=0 / `00`: Empty
@@ -312,15 +310,15 @@ urn:naksha:tn:{database-number}:{catalog-number}:{collection-number}:{feature-nu
 If the version is less than `1` or greater than _MAX_ version _(`9,007,199,254,740,987`)_, then the version is omitted in the stringified tuple-number; All these values actually mean _HEAD_ version _(`9,007,199,254,740,991`)_.
 
 ## Reference
-References are used to relocate _**units**_ into [books]. Every _**unit**_ can be relocated into a [book] using a [reference], this is true as well for [strings], but different from [string-references] which refer partial strings. From a decoder perspective, it requires an "enter" instruction, and pushes a return-address to the stack for "leave". In effect, a reference is transparent. A reference redirects to a _**unit**_ stored in one of the four context related [books]; it encodes the index in the [book].
+References are used to relocate _**units**_ into [books]. Every _**unit**_ can be relocated into a [book] using a [reference]. This is true as well for [strings], which have their own format in the [String] section _(they as well have their own section in books!)_. From a decoder perspective, it requires an "enter" instruction, and pushes a return-address to the stack for "leave". In effect, a reference is transparent. A reference redirects to a _**unit**_ stored in one of the four context related [books]; it encodes the index in the [book].
 
-The **lead-in** byte has the format `0011_bbss`.
+The **lead-in** byte of a reference has the format `0011_bbss`.
 
 The `bb` bits encode the [book] into which the reference directs:
 - 0 / `00`: `local`
 - 1 / `01`: `members`
 - 2 / `10`: `global`
-- 3 / `11`: `const`
+- 3 / `11`: `const` _(reserved for strings)_
 
 The `const` [book] does only contain strings, therefore a normal reference into the `const` [book] is not possible. Decoders **MUST**, by definition, resolve all normal references into the `const` [book] to `undefined`. Encoders **MUST NOT** emit normal references into the `const` [book] _(bb=`11`)_.
 
@@ -335,14 +333,17 @@ A reference is fully transparent and does not have any logical representation. A
 ## String
 A string is technically, from the decoder and logical perspective, a single [primitive] value. While technically it consists of code-points, and can include [references] to substrings, and can be referenced from other strings, the decoder should always just expose them as a single Java `Literal` instance.
 
-**JBON** strings are **NOT** encoded using UTF-8, but a special encoding that is smaller and supports [references]. The **lead-in** for a string is `10vv_vvvv`. The value (`vv_vvvv`) stores the size of the string in byte:
+**JBON** strings are **NOT** encoded using UTF-8, but a special encoding that is smaller and supports [references]. The **lead-in** for a string is `10vv_vvvv`. The value (`vv_vvvv`) stores either the size of the string in byte or a reference:
 
-- `0-60`: The embedded size of the string in byte (0-60).
-- `61`: The size is stored biased by 61 in the next byte _(unsigned byte)_, resulting in a value between 61 and 316 _(inclusive)_.
-- `62`: The size is stored unbiased in the next two byte _(unsigned short)_ using big-endian byte-order.
-- `63`: The size is stored unbiased in the next four byte _(unsigned integer)_ using big-endian byte-order.
+- `0-57`: The value encodes the size of the string in byte (0-57).
+- `58`: The size is stored biased by 58 in the next byte _(unsigned byte)_, resulting in a value between 58 and 313 _(inclusive)_.
+- `59`: The size is stored unbiased in the next two byte _(unsigned short)_ using big-endian byte-order.
+- `60`: The size is stored unbiased in the next four byte _(unsigned integer)_ using big-endian byte-order.
+- `61`: The next byte _(unsigned byte)_ encodes the book (2-bit) and index (6-bit) where the string can be found.
+- `62`: The next 2 byte _(unsigned short)_, using big-endian byte-order, encodes the book (2-bit) and index (14-bit) where the string can be found.
+- `63`: The next 4 byte _(unsigned integer)_, using big-endian byte-order, encodes the book (2-bit) and index (30-bit) where the string can be found.
 
-Encoders **MUST** choose the smallest width _(i.e. an encoder **MUST NOT** use the two byte size encoding for a size of 60 or less)_.
+Encoders **MUST** choose the smallest width _(i.e. an encoder **MUST NOT** use the two byte size encoding for a size of 57 or less)_.
 
 The code-points are variable encoded like in UTF-8, but shorter _(they are all just 1 to 3 byte long)_. The leading byte of every code-point signals the encoding:
 
@@ -360,7 +361,7 @@ The code-points are variable encoded like in UTF-8, but shorter _(they are all j
     - 2 / `10`: `global`
     - 3 / `11`: `const`
 
-Therefore, string-references are either two or four byte. Bits 3, 4 and 5 encode the append-rule (`aaa`). It signals if a special character should be added behind the referred string. The following values are defined:
+Embedded string-references are either two or four bytes. Bits 3, 4 and 5 encode the append-rule (`aaa`). It signals if a special character should be added behind the referred string. The following values are defined:
 - `000`: Do not encode any additional character _(`11_000_bbs`)_.
 - `001`: Add a space (` `) behind the string _(`11_001_bbs`)_.
 - `010`: Add a dot (`.`) behind the string _(`11_010_bbs`)_.
@@ -371,13 +372,22 @@ Therefore, string-references are either two or four byte. Bits 3, 4 and 5 encode
 - `111`: Add an underscore (`_`) behind the string _(`11_111_bbs`)_.
 
 ### String-References
-String-references use a different encoding than regular [references] because they live inside [string] code-point streams; in particular they support only 1- or 3-byte indices and may target the `const` [book].
+String-references can be embedded into a string to combine strings, where they use a different encoding than regular [references], because they live inside [string] code-point streams; in particular they support only 1- or 3-byte indices from within the string, and may target the `const` [book]; alternatively, they can be direct references.
 
-As a string-reference consumes 2 or 4 byte. Therefore, it does not make sense to use a [reference] for every tiny substring. When the data can be encoded at same length or close, we do not want to use string-references. Therefore, we do not encode a string-reference for a string that is not at least 3 byte long in encoded form. This means, a [book] never stores strings being shorter than 3 byte, and rarely strings shorter than 5 byte _(reducing three byte to two byte can be 33% less data, or even more, see below!)_.
+The direct references are rather simple, they store the book-identifier in the top most two bit, so the sign-bit and the one following:
 
-The appendable-bits (`aaa`) improve the compression rate, because the encoder will split strings mostly at the defined characters. When this happens, it's a larger reduction, so a 3 byte string plus appendable can potentially be reduced to a 2 byte reference, so compression is 50% instead of just 33%. In that case, even the tiny words can be compressed, for example `he is a good guy` can be compressed from 16 byte to potentially 10 byte _(`he`, `is`, `good`, and `guy` as 2-byte references plus appendable, `a ` as directly encoded characters)_, resulting in a 37.5% reduction. However, this is only true, when the words have many occurrences. Statistical analysis is helpful here.
+- 0 / `00`: `local`
+- 1 / `01`: `members`
+- 2 / `10`: `global`
+- 3 / `11`: `const`
 
-As strings are kept in a separate section of [books], a string-reference needs to be encoded by first starting a string, then adding a string-reference into it. This means, a string-reference has 2 or 4 byte. As a [book] does not contain strings with string-references, this means all strings by definition have a reference depth of at most one.
+The low bits encode the index into the string table of the book. A direct reference is a complete String unit of 2, 3 or 5 bytes, including the lead-in, with no trailing payload or append rule.
+
+As a string-reference consumes 2 to 5 byte, it does not make sense to use a [reference] for every tiny substring. When the data can be encoded at same length or close, we do not want to use string-references. Therefore, we do not encode a string-reference for a string that is not at least 3 byte long in encoded form. This means, a [book] never stores strings being shorter than 3 byte, and rarely strings shorter than 5 byte.
+
+For embedded string-references the appendable-bits (`aaa`) improve the compression rate, because the encoder will split strings mostly at the defined characters. When this happens, it's a larger reduction, so a 3 byte string plus appendable can potentially be reduced to a 2 byte reference, so compression is 50% instead of just 33%. In that case, even the tiny words can be compressed, for example `he is a good guy` can be compressed from 16 byte to potentially 10 byte _(`he`, `is`, `good`, and `guy` as 2-byte references plus appendable, `a ` as directly encoded characters)_, resulting in a 37.5% reduction. However, this is only true, when the words have many occurrences. Statistical analysis is helpful here.
+
+If a direct or embedded string-reference cannot be resolved, the decoder **MUST** report an error, for example when the book is missing, the index is out of bounds, or the `const` slot is reserved.
 
 ### Split
 When strings are split by the encoder, it uses the `BreakIterator` from the [ICU4J] library for that purpose. Pseudocode:
@@ -724,7 +734,7 @@ The layout of a book is as follows:
 - The explicit or implicit value `undefined` has the same meaning as an explicit `null`; both values signal that the corresponding field is `null`.
 - The `memberNames` is a mandatory field for `members` books, it is optional for all other book types.
 
-Encoders must not encoder `global` books without `database_number` or `feature_number`. Decoders should report an error, when they encounter such books.
+Encoders must not encode `global` books without `database_number` or `feature_number`. Decoders should report an error, when they encounter such books.
 
 Encoders must not encode `members` books without `memberNames`, the field is optional for all other books. The array must have the same length as the `elements` array. The member-names are the names of the members stored in the `elements` of the book. Beware that the `members` book normally is generated by the storage.
 
@@ -1262,7 +1272,7 @@ All numbers in the `Number` column are **decimal** indices into the `const` book
 | `101`  | `GZIP`                     | `GZIP`                     | The binary is [GZIP] compressed.                                                                                            |
 | `102`  | `LZ4`                      | `LZ4`                      | The binary is [LZ4] compressed.                                                                                             |
 
-Indices `103` through `255` are _reserved_ for future additions; decoders encountering them MUST report an error. The maximum index addressable via `ref32` is `2^32-1`, but the `const` [book] is not expected to grow significantly; reserving 8-bit indices for the foreseeable future keeps `ref8`/`ref16` references small.
+Indices `103` through `255` are _reserved_ for future additions; decoders encountering them MUST report an error. A valid direct string-reference is `BD D4`, which resolves to `const[20]` (`"UTF-8"`).
 
 ## Java
 This section documents the Java API for **JBON**.

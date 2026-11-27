@@ -96,18 +96,27 @@ internal const val JB2_REF_SIZE32 = 0b0000_0011 // +4 byte
 // ---------------------------------------------------------------------------
 // String (`10vv_vvvv`)
 //
-// The 6-bit value encodes the size of the string in bytes:
-//   0..60 - the embedded size
-//   61    - size biased by 61 in next byte (61..316)
-//   62    - size unbiased in next 2 bytes
-//   63    - size unbiased in next 4 bytes
+// The 6-bit value encodes the payload size or a direct string-reference:
+//   0..57 - the embedded size
+//   58    - size biased by 58 in next byte (58..313)
+//   59    - size unbiased in next 2 bytes
+//   60    - size unbiased in next 4 bytes
+//   61..63 - book in the top two bits of a 1-, 2- or 4-byte word; index in the remaining bits
 // ---------------------------------------------------------------------------
 
 internal const val JB2_STRING_SIZE_MASK = 0b0011_1111
-internal const val JB2_STRING_SIZE_BYTE = 61
-internal const val JB2_STRING_SIZE_SHORT = 62
-internal const val JB2_STRING_SIZE_INT = 63
-internal const val JB2_STRING_SIZE_BIAS = 61
+internal const val JB2_STRING_SIZE_BYTE = 58
+internal const val JB2_STRING_SIZE_SHORT = 59
+internal const val JB2_STRING_SIZE_INT = 60
+internal const val JB2_STRING_SIZE_BIAS = 58
+internal const val JB2_STRING_SIZE_BYTE_MAX = JB2_STRING_SIZE_BIAS + 0xff
+
+internal const val JB2_STRING_REF_BYTE = 61
+internal const val JB2_STRING_REF_SHORT = 62
+internal const val JB2_STRING_REF_INT = 63
+internal const val JB2_STRING_REF_INDEX6 = 0x3f
+internal const val JB2_STRING_REF_INDEX14 = 0x3fff
+internal const val JB2_STRING_REF_INDEX30 = 0x3fff_ffff
 
 // ---------------------------------------------------------------------------
 // Code-point lead bytes inside a string body

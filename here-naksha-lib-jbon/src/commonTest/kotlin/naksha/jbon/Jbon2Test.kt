@@ -466,8 +466,7 @@ class Jbon2Test {
 
     // -----------------------------------------------------------------------
     // String — verbatim path (encodeString).
-    // Header format: `10ss_ssss` where ssssss is size (0–60 direct) or
-    // JB2_STRING_SIZE_BYTE (61→+1 byte), SHORT (62→+2 bytes), INT (63→+4 bytes).
+    // Header format: `10ss_ssss` with inline sizes 0–57 and extended size codes 58–60.
     // -----------------------------------------------------------------------
 
     /** Helper: encode [s] verbatim and decode it back. */
@@ -494,7 +493,7 @@ class Jbon2Test {
 
     @Test
     fun testStringTwoAscii() {
-        // "hi" → body = 2 bytes, size ≤ 60 → 1-byte header → total 3 bytes
+        // "hi" has a two-byte body and a one-byte header.
         val enc = JbEncoder2()
         enc.encodeString("hi")
         assertEquals(3, enc.end, "\"hi\" must be 3 bytes (1 header + 2 body)")
@@ -503,48 +502,23 @@ class Jbon2Test {
     }
 
     @Test
-    fun testStringExactly60ByteBody() {
-        val s = "a".repeat(60) // 60 ASCII chars → body = 60 bytes (≤ 60 → inline size)
-        val enc = JbEncoder2()
-        enc.encodeString(s)
-        assertEquals(61, enc.end, "60-char string must be 61 bytes (1 header + 60 body)")
-        assertEquals((JB2_CLASS_STRING or 60).toByte(), enc.getInt8(0))
-        assertEquals(s, stringRoundTrip(s))
-    }
-
-    @Test
-    fun testStringExactly61ByteBody() {
-        // 61 bytes → first size that requires JB2_STRING_SIZE_BYTE extended header (2 bytes).
-        // The size byte stores (61 - bias 61) = 0.
-        val s = "b".repeat(61)
-        val enc = JbEncoder2()
-        enc.encodeString(s)
-        assertEquals(63, enc.end, "61-char string must be 63 bytes (2 header + 61 body)")
-        assertEquals((JB2_CLASS_STRING or JB2_STRING_SIZE_BYTE).toByte(), enc.getInt8(0))
-        assertEquals(0.toByte(), enc.getInt8(1), "size byte for body=61 must be 0")
-        assertEquals(s, stringRoundTrip(s))
-    }
-
-    @Test
-    fun testStringExactly316ByteBody() {
-        // 316 bytes → last size that fits in JB2_STRING_SIZE_BYTE; size byte = 316 - 61 = 255.
-        val s = "c".repeat(316)
-        val enc = JbEncoder2()
-        enc.encodeString(s)
-        assertEquals(318, enc.end, "316-char string must be 318 bytes (2 header + 316 body)")
-        assertEquals(255.toByte(), enc.getInt8(1), "size byte for body=316 must be 255")
-        assertEquals(s, stringRoundTrip(s))
-    }
-
-    @Test
-    fun testStringExactly317ByteBody() {
-        // 317 bytes → first size requiring JB2_STRING_SIZE_SHORT (3-byte header).
-        val s = "d".repeat(317)
-        val enc = JbEncoder2()
-        enc.encodeString(s)
-        assertEquals(320, enc.end, "317-char string must be 320 bytes (3 header + 317 body)")
-        assertEquals((JB2_CLASS_STRING or JB2_STRING_SIZE_SHORT).toByte(), enc.getInt8(0))
-        assertEquals(s, stringRoundTrip(s))
+    fun testLiteralStringSizeBoundaries() {
+        val cases = listOf(
+            57 to byteArrayOf(0xb9.toByte()),
+            58 to byteArrayOf(0xba.toByte(), 0),
+            313 to byteArrayOf(0xba.toByte(), 0xff.toByte()),
+            314 to byteArrayOf(0xbb.toByte(), 0x01, 0x3a),
+            65535 to byteArrayOf(0xbb.toByte(), 0xff.toByte(), 0xff.toByte()),
+            65536 to byteArrayOf(0xbc.toByte(), 0x00, 0x01, 0x00, 0x00),
+        )
+        for ((size, header) in cases) {
+            val text = "a".repeat(size)
+            val enc = JbEncoder2()
+            enc.encodeString(text)
+            assertEquals(size + header.size, enc.end, "payload size $size")
+            assertContentEquals(header, ByteArray(header.size) { enc.getInt8(it) })
+            assertEquals(text, singleDecode(enc))
+        }
     }
 
     // -----------------------------------------------------------------------
@@ -611,18 +585,18 @@ class Jbon2Test {
 
     @Test
     fun testEncodeTextSimpleWord() {
-        // "hello" is a 5-letter word (≥3 chars) that qualifies for interning.
-        // The encoder interns it on first occurrence and writes a string-reference instead of
-        // the 5 raw bytes — so both occurrences produce the same compact 3-byte encoding
-        // (1-byte string header + 2-byte string-ref).
-        // That is smaller than the 6-byte verbatim encoding (1 header + 5 ASCII bytes).
+        // The first occurrence is interned; both occurrences use a complete two-byte unit.
         val enc = JbEncoder2()
         val pos1 = enc.encodeText("hello")
         val size1 = enc.end - pos1 // first occurrence → already a string-ref
-        assertTrue(size1 < 6, "first occurrence of 'hello' must be compressed to <6 bytes (was $size1)")
+        assertEquals(2, size1)
+        assertEquals(0xbd.toByte(), enc.getInt8(pos1))
+        assertEquals(0.toByte(), enc.getInt8(pos1 + 1))
         val pos2 = enc.encodeText("hello")
         val size2 = enc.end - pos2 // second occurrence → also a string-ref
         assertEquals(size1, size2, "both occurrences of 'hello' must produce the same compressed size")
+        assertEquals(0xbd.toByte(), enc.getInt8(pos2))
+        assertEquals(0.toByte(), enc.getInt8(pos2 + 1))
     }
 
     @Test
@@ -1032,15 +1006,8 @@ class Jbon2Test {
         val lead0 = enc.getInt8(0).toInt() and 0xff
         val headerSize = structHeaderSize(lead0)
         val keyOffset = headerSize
-        val keyLead = enc.getInt8(keyOffset).toInt() and 0xff
-        val keySize = when (keyLead and JB2_REF_SIZE_MASK) {
-            JB2_REF_SIZE8 -> 2
-            JB2_REF_SIZE16 -> 3
-            JB2_REF_SIZE24 -> 4
-            else -> 5
-        }
-
-        val valueOffset = keyOffset + keySize
+        assertEquals(0xbd.toByte(), enc.getInt8(keyOffset)) // Local direct string-reference for the key.
+        val valueOffset = keyOffset + 2
         val expectedLead = JB2_REF or JB2_REF_BOOK_MEMBERS or JB2_REF_SIZE8
         assertEquals(expectedLead.toByte(), enc.getInt8(valueOffset))
         assertEquals(7, enc.getInt8(valueOffset + 1).toInt() and 0xff)
