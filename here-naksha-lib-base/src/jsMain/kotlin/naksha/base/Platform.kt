@@ -765,11 +765,7 @@ return value;
          * @return the MD5 hash, being a byte-array with size 16 (128-bit).
          */
         @JsStatic
-        actual fun md5(text: String): ByteArray {
-            if (isPlv8()) return js("plv8.execute(\"SELECT public.digest(\$1,'md5') as i\",[text])[0].i").unsafeCast<ByteArray>()
-            // TODO: Use SubtleCrypto-API in the browser: https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto
-            throw UnsupportedOperationException("md5 is not implemented in the current environment")
-        }
+        actual fun md5(text: String): ByteArray = JsMd5.digest(text.encodeToByteArray())
 
         /**
          * Calculates the MD5 hash about the given text.
@@ -779,11 +775,7 @@ return value;
          */
         @JsName("md5Bytes")
         @JsStatic
-        actual fun md5(bytes: ByteArray): ByteArray {
-            if (isPlv8()) return js("plv8.execute(\"SELECT public.digest(\$1,'md5') as i\",[bytes])[0].i").unsafeCast<ByteArray>()
-            // TODO: Use SubtleCrypto-API in the browser: https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto
-            throw UnsupportedOperationException("md5 is not implemented in the current environment")
-        }
+        actual fun md5(bytes: ByteArray): ByteArray = JsMd5.digest(bytes)
 
         /**
          * Compress bytes.

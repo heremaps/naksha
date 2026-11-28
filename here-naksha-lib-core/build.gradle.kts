@@ -11,8 +11,6 @@ kotlin {
         jvmMain {
             dependencies {
                 api(project(":here-naksha-lib-base"))
-                api(project(":here-naksha-lib-jbon"))
-                api(project(":here-naksha-lib-model"))
 
                 // Can we get rid of this?
                 api(libs.bundles.spatial)

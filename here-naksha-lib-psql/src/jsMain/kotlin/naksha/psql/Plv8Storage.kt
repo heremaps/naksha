@@ -3,7 +3,6 @@
 package naksha.psql
 
 import naksha.base.fn.Fx2
-import naksha.jbon.JbDictionary
 import naksha.model.DataEncoding
 import naksha.model.IStreamSession
 import naksha.model.SessionOptions
@@ -34,10 +33,6 @@ class Plv8Storage : PgStorage() {
     }
 
     override fun shutdownStorage(dropCache: Boolean) {
-        TODO("Not yet implemented")
-    }
-
-    override fun getDictionary(id: String): JbDictionary? {
         TODO("Not yet implemented")
     }
 

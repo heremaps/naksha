@@ -12,7 +12,7 @@ target/
 build/
 file-uploads/
 /static/
-/here-naksha-lib-model/src/jvmMain/resources/version.json
+/here-naksha-lib-base/src/jvmMain/resources/version.json
 release.properties
 /xyz-handler-http/src/jvmTest/resources/endpoint
 *.log

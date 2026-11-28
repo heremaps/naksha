@@ -27,6 +27,7 @@ kotlin {
                 api(project(":here-naksha-lib-diff"))
                 api(project(":here-naksha-handler-activitylog"))
                 api(project(":here-naksha-lib-mm-util"))
+                implementation(project(":here-naksha-lib-auth"))
 
                 implementation(libs.commons.lang3)
                 implementation(libs.otel)

@@ -41,7 +41,6 @@ import naksha.base.Id;
 import naksha.base.PlatformLock;
 import naksha.base.fn.Fn1;
 import naksha.base.fn.Fx1;
-import naksha.jbon.JbDictionary;
 import naksha.model.*;
 import naksha.model.objects.NakshaStorage;
 import org.jetbrains.annotations.ApiStatus;
@@ -130,16 +129,6 @@ public class NHSpaceStorage implements IStorage {
   }
 
   public @NotNull DataEncoding getDataEncoding(@Nullable Object feature, @Nullable Object context) {
-    throw new UnsupportedOperationException("Unsupported by NHSpaceStorage");
-  }
-
-  @Override
-  public @Nullable JbDictionary getDictionary(@NotNull String id) {
-    throw new UnsupportedOperationException("Unsupported by NHSpaceStorage");
-  }
-
-  @Override
-  public @Nullable JbDictionary getEncodingDictionary(@Nullable Object feature, @Nullable Object context) {
     throw new UnsupportedOperationException("Unsupported by NHSpaceStorage");
   }
 

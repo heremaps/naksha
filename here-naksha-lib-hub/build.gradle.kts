@@ -11,7 +11,7 @@ kotlin {
         jvmMain {
             dependencies {
                 api(project(":here-naksha-lib-core"))
-                api(project(":here-naksha-lib-model"))
+                api(project(":here-naksha-lib-base"))
                 api(project(":here-naksha-lib-psql"))
                 api(project(":here-naksha-lib-handlers"))
                 api(project(":here-naksha-lib-ext-manager"))

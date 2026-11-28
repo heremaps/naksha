@@ -31,12 +31,11 @@ As the format name indicates, this format is object-oriented. All **JBON** data 
 - `TagList` _(`List<String>`)_: A list of unique non-null _**strings**_; the order of the elements is significant, and the list must not have duplicates, null or undefined.
 - `Object` _(`Map<String, Any?>`)_: A list of key-value pairs with all keys being unique non-null _**strings**_; the values can be any _**unit**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
 - `Map` _(`Map<Primitive, Any?>`)_: A list of key-value pairs with keys limited to be unique non-null _**primitives**_; values can be any _**unit**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
-- `Dictionary` _(`Map<String, String>`)_: A list of key-value pairs with keys being unique non-null _**strings**_ and values being non-null _**strings**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
 - `TagMap` _(`Map<String, Primitive?>`)_: A list of key-value pairs with keys being unique non-null _**strings**_, and the values being any _**primitive**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
 - `Book` _(`List<Any?>`)_: An addressable array of _**units**_ loaded into context, optionally with a parallel array of member names.
-- `Tuple`: A special encoding of a _feature_ being an `Object` with some metadata to cooperate with the [Naksha data model].
+- `TupleNumber`: The fixed-width identity of one immutable feature state. A Naksha row or `Tuple` is a storage concept, not a JBON2 structure.
 - `TWKB`: An embedded geometry encoded in [Tiny WKB].
-- `Binary`: A special _**unit**_ that encodes a typed binary, so a `byte[]` with metadata.
+- `ByteArray` _(`byte[]`)_: A sequence of raw bytes without metadata.
 
 The header of all _**units**_ starts with the **lead-in** byte, which identifies the type of the _**unit**_ and in some special cases indicates its value (one-byte encoding). If the **lead-in** byte signals anything except a [primitive] or empty _**unit**_, then it is followed by an unsigned integer encoded in 1, 2 or 4 byte (big-endian) storing the total size of structure/string in byte. This can be used to skip over the _**unit**_ by adding the value to the current offset. Therefore, all _**units**_ always have a size, either implicit or explicit. This allows a decoder to navigate the data without parsing, just by remembering the start of the _**unit**_, next to the offset within the _**unit**_, if the _**unit**_ is navigable. These values can be encoded in a single long, simplifying a navigation stack implementation.
 
@@ -71,7 +70,7 @@ Whenever data is sorted, the following sort order should be used:
 - Strings, are converted into their [UTF16 string], then sorted by their UTF-16 code-units, so that the sorting is compatible with JavaScript and Java.
   - This is not a locale-aware alphabetical sorting.
   - If a [UTF16 string] is part of the **JBON**, it is treated exactly like a string, except that no conversion is needed.
-- All structures (including [Array], [Map], [TagList], [Object], [TagMap], [Dictionary], [Book], [TupleNumberArray], [Tuple], [TWKB], and [Binary]) sort after all primitives, by their [logical bytes].
+- All collection and container structures (including [Array], [Map], [TagList], [Object], [TagMap], [Book], [TupleNumberArray], [TWKB], and [ByteArray]) sort after all primitives, by their [logical bytes]. [TupleNumber] retains its separately specified sort order.
 
 Beware that [references] can't be sorted, they always behave exactly like the value to which they refer. So, when a reference to a [string] is given, the sorting is based on the value of the [string], not on the reference itself.
 
@@ -117,7 +116,7 @@ One important consequence of the above design is that we can pack the decoder st
 If the current _**unit**_ has child-units, the user can jump into the content by invoking `enter()`, which will return the current state compacted into an `long`, to be pushed to the stack the user has to maintain. Therefore, virtually `stack[SP++] = decoder.enter()`. When returning to the parent, the user should call `leave(state)`, providing the previously saved state, so virtually `decoder.leave(stack[--SP])`. To skip the current _**unit**_ a simple call to `next()` is done. For _primitives_ the decoder will offer methods to decode them, like `decodeInt()`, `decodeString()`, ....
 
 ## JBON File
-All JBON files start with the string `@JB`, followed by the version, i.e. `0x02`. This is the only header of a JBON file, there is no footer or other metadata. The actual data starts immediately after the header. All _**units**_ stored in the file are simply appended behind each other. Therefore, reading the first four byte of a **JBON2** binary should be `0x404A4202` _(big-endian)_, or decimal `1,078,608,386`. This is the only way to detect `JBON2` encoded file. **This header is mandatory for JBON2 files**.
+The formal standalone file convention starts with `@JB`, followed by the version byte `0x02` (`0x404A4202` in big-endian byte order). Units follow immediately, without a footer. This convention is documented separately from runtime payloads: Naksha does not write or look for this header in a stored feature or Book unit, and does not support JBON1 decoding.
 
 Decoders MUST verify the first three bytes are `@JB`; if the version byte is unknown, decoders MUST reject the file with a clear error. Future versions will use the same `@JB` prefix with an incremented version byte.
 
@@ -125,11 +124,11 @@ All **JBON** files should use the extension `.jbon`.
 
 In [JBON1] and [JBON2] the `@` encodes the integer `0` _(decimal 64 aka `0100_0000`)_, the `J` encodes the integer `10` _(decimal 74 aka `0100_1010`)_, the `B` encodes the integer `2` _(decimal 66 aka `0100_0010`)_, and the ASCII-2 represents in both formats the boolean value false _(`0000_0010`)_. While it is possible that someone has encoded such a file in [JBON1], we treat it as close to impossible to happen in reality, therefore the defined _header_ should be safe to detect [JBON2] encoded files. When viewing a [JBON2] document in an editor, it should result in the first three characters being `@JB`, the rest will be gibberish.
 
-The general structure to store **JBON** [tuple] as files should be like:
+One possible application-level layout for stored feature payloads is:
 
 `$XDG_DATA_HOME/naksha/{database-number}/{catalog-number}/{collection-number}/{feature-number}.jbon`
 
-All numbers should be encoded as hexadecimals. This follows the [XDG Base Directory Specification]. The default of `$XDG_DATA_HOME`, if not defined, is `$HOME/.local/share`. All versions of a **JBON** should be added into the same file with the latest version being stored towards the end of the file. As each **JBON** _**unit**_ encodes a size, all versions should be readable.
+The application defines row metadata, book dependencies and feature-version framing outside the JBON2 format. The path uses hexadecimal numbers and follows the [XDG Base Directory Specification]; the default `$XDG_DATA_HOME` is `$HOME/.local/share`.
 
 ## Lead-in BYTE
 All _**units**_ start with a **lead-in** byte, which describes the actual type of the _**unit**_, and sometimes as well the value:
@@ -152,7 +151,7 @@ All _**units**_ start with a **lead-in** byte, which describes the actual type o
   - `0000_1100`: [timestamp] + 7 byte BE unsigned integer value
   - `0000_1101`: [uint56], unsigned 56-bit integer, + 7 byte BE unsigned integer value _(**uint56**)_
   - `0000_1110`: [uint24], unsigned 24-bit integer, + 3 byte BE unsigned integer value _(**uint24**)_
-  - `0000_1111`: [TupleNumber], + 32 byte _(**tuple-number**)_.
+  - `0000_1111`: _reserved_
   - `0001_vvvv`: tiny members-[reference], **mref4** _(0 to 15)_
   - `0010_vvvv`: tiny global-[reference], **gref4** _(0 to 15)_
   - `0011_bbss`: full-[reference] **ref**
@@ -177,13 +176,13 @@ All _**units**_ start with a **lead-in** byte, which describes the actual type o
     - tttt= 2 / `11ss_0010`: [TagList]
     - tttt= 3 / `11ss_0011`: [Object]
     - tttt= 4 / `11ss_0100`: [TagMap]
-    - tttt= 5 / `11ss_0101`: [Dictionary]
+    - tttt= 5 / `11ss_0101`: _reserved_
     - tttt= 6 / `11ss_0110`: [Book]
     - tttt= 7 / `11ss_0111`: [TupleNumberArray]
-    - tttt= 8 / `11ss_1000`: [Tuple]
+    - tttt= 8 / `1101_1000`: [TupleNumber] (fixed total size of 34 bytes)
     - tttt= 9 / `11ss_1001`: [TWKB]
     - tttt=10 / `11ss_1010`: [ByteArray]
-    - tttt=11 / `11ss_1011`: [Binary]
+    - tttt=11 / `11ss_1011`: _reserved_
     - tttt=12 / `11ss_1100`: _reserved_
     - tttt=13 / `11ss_1101`: _reserved_
     - tttt=14 / `11ss_1110`: _reserved_
@@ -191,14 +190,14 @@ All _**units**_ start with a **lead-in** byte, which describes the actual type o
 
 Technically, the **lead-in** byte can be decoded using one big switch statement with 256 cases (128 negative, 128 positive). The negatives are [String] and [Structures], while the positives include [primitives] and [references]. Ordinary references can target primitives, including strings. A [string] is a single primitive value even though its payload can contain multiple [UNICODE] code points.
 
-JBON values are always copy-on-write, that means, every modification requires to copy the **JBON**. Therefore, all **JBONs** are immutable _(with one exception, the [Tuple], where the `next_version` can be modified, and it is designed like this)_. Reading a **JBON** requires a cursor that can be used to move through the **JBON** tree. As every _**unit**_ stores its outer size, every _**unit**_ (including all subunits) can be skipped over or entered by moving the cursor past the header. Note that only **strings** or **structures** can be entered, all other values are scalars.
+JBON values are immutable; updating a value requires producing new bytes. The storage's `next_version` is row metadata outside the feature payload. A decoder can skip a unit using its total size or, for a container, enter its payload by moving past the header.
 
 There is additionally to these **JBON** encoded values a way to define raw data, so data without **lead-in**. It is being documented using `byte` for a single real byte, `byte[]`, for a dynamic amount of byte, and `byte[{size}]` for a specified amount of bytes.
 
 ## Primitives
 As indicated in the **lead-in** section, scalars and fixed size encodings are primitives. The size of their encoding is implied by the **lead-in** byte, and sometimes even the value. If not, the value follows directly after the **lead-in** byte, and is always encoded in big-endian encoding.
 
-All **lead-in** bytes between `1` _(inclusive)_ and `191` (inclusive)_ represent [primitives]. Therefore, formally this includes [strings], even while they have some special handling.
+Primitive encodings include [strings]. A [reference] has the type of its resolved value. A [TupleNumber] is a scalar with a fixed-width structure encoding.
 
 The [logical bytes] of a primitive are generated directly from the binary representation of the value like:
 
@@ -208,7 +207,7 @@ The [logical bytes] of a primitive are generated directly from the binary repres
 - The [uint56] is encoded with the **lead-in** byte `0000_0111`, followed by the big-endian encoded 8-byte of the integer value.
 - The [uint24] is encoded with the **lead-in** byte `0000_0111`, followed by the big-endian encoded 8-byte of the integer value.
 - The [timestamp] is encoded with the **lead-in** byte `0000_1100`, followed by the big-endian encoded 7-byte of the unsigned integer value _(so as is)_.
-- The [TupleNumber] is encoded as is, so as **lead-in** byte `0000_1111`, followed by the 32-byte of the tuple-number.
+- The [TupleNumber] retains its fixed 34-byte wire representation in logical bytes.
 - All raw bytes _(`byte`, `byte[]`, `byte[{size}]`)_ are encoded as is, no **lead-in** is being used.
 - For [strings] a UTF-16 encoding is selected, read more at [string] documentation.
 
@@ -285,18 +284,19 @@ Reading is as simple, because we only read the 32-bit integer using big-endian e
 The uint24 is stored in [logical bytes] with the **lead-in** byte `0000_0111`, followed by the big-endian encoded 8-byte of the integer value _(so exactly like a 64-bit integer)_.
 
 ## TupleNumber
-A tuple is a unique immutable state of some arbitrary _feature_, this state is uniquely addressed using a tuple-number. The tuple-number stores the address of a single tuple as byte-array of the size 32. The **lead-in** is `0000_1111`.
+A tuple-number addresses one immutable state of a feature. It is a fixed-size structure with the **lead-in** `1101_1000` (`D8`), a one-byte total size of `34` (`22` in hexadecimal), and a 32-byte payload. Encoders and decoders **MUST** use exactly this lead-in and size byte.
 
 The tuple-number has the following layout:
 
 | Offset | Size | Name              | Type    | Description                                                                                                               |
 |--------|------|-------------------|---------|---------------------------------------------------------------------------------------------------------------------------|
-| 0      | 1    | lead_in           | `byte`  | The **lead-in** byte, `0000_1111`.                                                                                        |
-| 1      | 8    | database_number   | `int64` | A 64-bit integer in big-endian byte-order, storing the database-number of the database in which the tuple is located.     |
-| 9      | 4    | catalog_number    | `int32` | A 32-bit integer in big-endian byte-order, storing the catalog-number of the catalog in which the tuple is located.       |
-| 13     | 4    | collection_number | `int32` | A 32-bit integer in big-endian byte-order, storing the collection-number of the collection in which the tuple is located. |
-| 17     | 8    | feature_number    | `int64` | A 64-bit integer in big-endian byte-order, storing the feature-number of the tuple.                                       |
-| 25     | 8    | version           | `int64` | A 64-bit integer in big-endian byte-order, storing the version of the tuple.                                              |
+| 0      | 1    | lead_in           | `byte`  | The **lead-in** byte, `1101_1000`. |
+| 1      | 1    | byte_size         | `uint8` | The total size, including the lead-in and size byte: `34`. |
+| 2      | 8    | database_number   | `int64` | Database number in big-endian byte order. |
+| 10     | 4    | catalog_number    | `int32` | Catalog number in big-endian byte order. |
+| 14     | 4    | collection_number | `int32` | Collection number in big-endian byte order. |
+| 18     | 8    | feature_number    | `int64` | Feature number in big-endian byte order. |
+| 26     | 8    | version           | `int64` | Version in big-endian byte order. |
 
 ### Logical Bytes
 The [logical bytes] of a tuple-number are exactly the same as the normal encoding, so the bytes can just be copied over.
@@ -497,7 +497,7 @@ If it is not empty, then the lowest four bit (`tttt`) encode the type of the str
 
 For the `Type` column in the following structure tables the maximum allowed type is used. The **lead-in** is always a single byte of type `byte` with the following size described as `int32`, encoded either as 1 byte, 2 byte or 4 byte unsigned integer in big-endian byte-order.
 
-When `ss=0` _(empty structure)_, the `byte_size` field is omitted; the total size of the structure is exactly 1 byte _(the **lead-in** only)_. All other fields shown in the structure tables below are likewise absent in the empty form. The `ss=00` _(empty form)_ is only meaningful for [Array], [Map], [TagList], [Object], [TagMap], [Dictionary] and [TupleNumberArray] _(where it represents the empty collection)_. For [Book], [Tuple], [TWKB], [Binary], and [UTF16 String], the `ss=00` form is invalid; decoders **MUST** reject it as malformed, and encoders **MUST NOT** emit it.
+When `ss=0` _(empty structure)_, the `byte_size` field is omitted; the total size of the structure is exactly 1 byte _(the **lead-in** only)_. All other fields shown in the structure tables below are likewise absent in the empty form. The `ss=00` _(empty form)_ is only meaningful for [Array], [Map], [TagList], [Object], [TagMap], and [TupleNumberArray] _(where it represents the empty collection)_. For [Book], [TupleNumber], [TWKB], [ByteArray], and [UTF16 String], the `ss=00` form is invalid; decoders **MUST** reject it as malformed, and encoders **MUST NOT** emit it.
 
 All other values are variable encoded, for example `int` means any integer, `float` means any floating-point number. Therefore, an `int` with value `0` can be encoded as `int4`, the float `1.0` as `float4`. A question mark _(`?`)_ behind a type means that the value is nullable, so `null` can be stored instead of the actual value. If that is not the case, the value must not be `null`, nor a [reference] to `null` is allowed. Beware that all _**units**_ can always be replaced with a [reference] to relocate the _**unit**_ into a [book].
 
@@ -670,35 +670,6 @@ var tagMap = {
 
 ---
 
-### Dictionary (5)
-A dictionary is a special [map], that only allows strings as keys and values, with the **lead-in** byte being `11ss_0101`; with `ss` encoding the size of the size, as usual.
-
-| Name      | Type                    | Description                                                           |
-|-----------|-------------------------|-----------------------------------------------------------------------|
-| lead_in   | `byte`                  | The **lead-in** byte, `11ss_0101`.                                    |
-| byte_size | `int32`                 | The total size of the structure, including the **lead-in**, in bytes. |
-|           |                         |                                                                       |
-| entries   | ([string], [string])... | The key-value pairs.                                                  |
-
-If `ss=00` _(**lead-in** is `1100_0101`)_, this implies an empty dictionary _(`{"@type":"naksha:dictionary"}`)_.
-
-The entries in the dictionary are always encoded [sorted] ascending by the key.
-
-#### Logical Bytes
-The [logical bytes] of the dictionary is created by adding the **lead-in** `1111_0101`, followed by the byte-size as 32-bit BE integer, then all entries in order _(therefore, [sorted] by key, ascending)_.
-
-#### JSON
-The [JSON] serialization is as object with special type property:
-
-```javascript
-var object = {
-  "@type": "naksha:dictionary",
-  "key": "{value}"
-}
-```
-
----
-
 ### Book (6)
 A book is a special purpose container; the **lead-in** is `11ss_0110`.
 
@@ -708,14 +679,14 @@ The layout of a book is as follows:
 |-----------------|--------------------|-----------------------------------------------------------------------|
 | lead_in         | `byte`             | The **lead-in** byte, `11ss_0110`.                                    |
 | byte_size       | `int32`            | The total size of the structure, including the **lead-in**, in bytes. |
-| book_type       | [int]              | The type of the book; 0=`local`, 1=`members`, 2=`global`.               |
+| book_type       | [int]              | The type of the book; 0=`local`, 1=`members`, 2=`global`.             |
 | database_number | [int]?             | The signed 64-bit numeric part of the database identifier.            |
-| database_id     | [String]?          | The text of the database identifier when its number is negative.     |
+| database_id     | [String]?          | The text of the database identifier when its number is negative.      |
 | feature_number  | [int]?             | The signed 64-bit numeric part of the book's feature identifier.      |
-| feature_id      | [String]?          | The text of the feature identifier when its number is negative.      |
-| memberNames     | [array]<[string]>? | The optional names of the members, in slot order.                    |
+| feature_id      | [String]?          | The text of the feature identifier when its number is negative.       |
+| memberNames     | [array]<[string]>? | The optional names of the members, in slot order.                     |
 |                 |                    |                                                                       |
-| memberValues    | [array]<[unit]?>   | The single ordered array of member values, possibly empty.           |
+| memberValues    | [array]<[unit]?>   | The single ordered array of member values, possibly empty.            |
 
 A book header has exactly two valid identifier forms:
 
@@ -732,9 +703,9 @@ All **JBON**'s have four books used for encoding and decoding, named `local`, `m
 
 | Book      | Description | References |
 |-----------|-------------|------------|
-| `local`   | The `local` book holds values used by local references in the encoded **JBON**. It is required only when such references are used. | to `local`, `members`, `global` or `const`. |
-| `members` | The `members` book is used by storage-engines to offload data into dedicated places within the storage. For example, when a **JBON** is stored in a database, and some data should be indexed, then this data need to be stored in a dedicated table column. The storage-engine therefore will require the data to be provided in the `members` book. Due to the reference system, that very same data can be embedded in the feature, or not. This is decided by the application. | to `members`, `global` or `const`. |
-| `global`  | The `global` book is shared between multiple **JBONs**. | to `global` and `const`; a tuple template may also refer to the current tuple's `members` book. |
+| `local`   | The `local` book holds values used by local references in the encoded **JBON**. It is required only when such references are used. | to `members`, `global` or `const`. |
+| `members` | The `members` book holds values relocated into dedicated storage slots, such as indexed PostgreSQL columns. | to `global` or `const`. |
+| `global`  | The `global` book is shared between multiple features. | to `const` only. |
 | `const`   | The `const` book is a virtual `memberValues` array of predefined strings. It has no encoded header or `memberNames`. Its reserved indices are not valid targets. | none. |
 
 #### Logical Bytes
@@ -755,7 +726,7 @@ var book = {
 }
 ```
 
-For an identified book, the tuple-number (`tn`) carries `database_number` and `feature_number`, using the fixed catalog and collection of `naksha~admin` / `naksha~books`. The JSON representation omits the version, because stored books are immutable and have version `0`. An anonymous book has no `tn`, `database_id`, or `feature_id`.
+For a persisted global book, the tuple-number (`tn`) carries `database_number` and `feature_number`, using the fixed catalog and collection of `naksha~admin` / `naksha~books` and CREATE version `4`. An anonymous standalone Book has no `tn`, `database_id`, or `feature_id`.
 
 ---
 
@@ -836,34 +807,17 @@ When encoding for _JavaScript_ clients the 64-bit integers may have to be string
 
 ---
 
-### Tuple (8)
-The tuple is a special **JBON** container designed to exchange _features_ in a dedicated state between services, components, caches, and storages like a database or a file; the **lead-in** is `11ss_1000`.
+### Naksha rows and feature payload
 
-The tuple is a special encoding linked to the [Naksha data model]. The tuple itself is encoded like following:
-
-| Section      | Type     | Description                                                           |
-|--------------|----------|-----------------------------------------------------------------------|
-| lead_in      | `byte`   | The **lead-in** byte, `11ss_1000`.                                    |
-| byte_size    | `int32`  | The total size of the structure, including the **lead-in**, in bytes. |
-|              |          |                                                                       |
-| feature      | [Object] | The _feature_ to decode _(mandatory, not `null` or `undefined`)_.     |
-| local_book   | [Book]?  | The _optional_ `local` [book].                                        |
-| members_book | [Book]?  | The _optional_ embedded `members` [book].                             |
-| global_book  | [Book]?  | The _optional_ embedded `global` [book].                              |
-
-A tuple can only be decoded with the `global` and the `members` [books] provided as context to the decoder.
-
-The encoder is allowed to append the `members` [book] and the `global` [book] to the tuple. If the `members` [book] is not provided to the decoder context, it should check whether one is appended and use it. If the `global` [book] is not provided to the decoder context, it should check whether there is one appended and use it. If both context and an appended copy are present, the decoder should prefer the context-provided one and ignore the appended copy. The appended [books] are encoded as standalone **JBON** structures: each has its own **lead-in** byte with an explicit size, so the encoder can drop trailing [books] entirely. The decoder can detect this by reaching the end of the declared tuple `byte_size` before finding the **lead-in** of the expected [book].
-
-The encoder may explicitly set both appendable [books] to `null`, and they can be implicitly set to `undefined` by truncating the tuple. Trailing books may only be dropped from the end, i.e. `global_book` MUST be dropped before `members_book`. It is an invalid **JBON** if there is a `global` [book] without a `members` [book] before it. An explicit `null` for `members_book` still counts as 'present' for this rule, so a `global_book` MAY follow a `null` `members_book`, and the `global_book` itself MAY be either appended, explicitly `null`, or truncated.
+A Naksha tuple is an in-memory row, not a JBON2 structure. In PostgreSQL its headerless `feature` payload is one [Object] followed by at most one anonymous local [Book]. The Object's total size (one byte for the empty form) determines where the optional Book starts. A reader **MUST** reject any other root, any non-local Book suffix, and extra bytes after the suffix. Members and global books are supplied separately, never appended to the feature payload. The storage may GZIP the whole payload; split the uncompressed payload at the Object boundary. An empty tombstone is a storage state, not an Object with missing bytes.
 
 When a tuple uses a `global` [book], that book **MUST** have an identified header and its `feature_number` **MUST** match the `global_book_fn` member.
 
 The `database_number` of the `global` [book] **MUST** match the `database_number` of the tuple, encoded in the `tn` member, storing the full qualified tuple-number of the tuple.
 
-The `members` [book] is per-tuple and travels with the tuple. This means, the storage need to keep the content of the `members` [book] next to the `tuple` and always read them together. It can embed the members into the tuple, or do something else. For example, in `lib-psql` _(the PostgreSQL implementation of `lib-data` storage API)_ the members are stored as own dedicated columns. So, `lib-psql` will store `feature` _(the actual tuple)_, `fn`, `version`, `global_book_fn`, `next_version`, and `id` as dedicated database columns. If more members are defined for a collection, then `lib-psql` will generate more columns in the storage. This is as well the reason why the encoder always needs the collection specification, because the members are not arbitrary, they **MUST** match exactly the specified ones in the collection definition. However, for the decoder this is not important, the decoder has references in the _feature_ that refer to the member slots, therefore, it does not need any knowledge about the collection. It is able to decode the tuple with only the members [book] provided by the storage.
+The storage constructs the per-row `members` [book] from custom columns in the collection's canonical slot order. `fn`, `version`, `nv`, `gbfn`, `id`, and `feature` are separate columns, not custom slots. The decoder needs the corresponding books for any references present in the feature, not the collection layout itself.
 
-Some slots in `memberValues` of the `members` [book] have a pre-defined meaning:
+Some row fields have a pre-defined meaning:
 
 | Name             | Path   | Type          | Description                                                                                                                              |
 |------------------|--------|---------------|------------------------------------------------------------------------------------------------------------------------------------------|
@@ -873,52 +827,18 @@ Some slots in `memberValues` of the `members` [book] have a pre-defined meaning:
 | `id`             | `id`   | [String]?     | The _optional_ identifier of this tuple; a string when the feature-number is negative; `null` when the feature-number is positive (≥ 0). |
 | ...              | ...    | [indexable]?  | All custom members appended starting here, types **MUST** be [indexable].                                                                |
 
-The named `id` slot above identifies the tuple's feature. It is separate from the optional `feature_id` in a Book header, which identifies the book itself.
+The row `id` identifies the feature. It is separate from `feature_id` in a standalone Book header. PostgreSQL stores `next_version` outside of the feature payload and can update it without rewriting the payload.
 
-The `next_version` MUST be encoded as [uint56] _(**lead-in** `0000_1101`)_, so it can be patched in place without changing the byte size of the tuple.
-
-A `Path` of `(none)` means the value is metadata stored only in the `members` [book] and never exposed under a path in the [GeoJSON] _feature_.
-
-The `global` [book] is referred only by feature-number, because it **MUST** originate from the same database the tuple is stored in. All `global` [books] are stored in the admin-catalog _(`naksha~admin`)_ of the database, in the special global [book] collection _(`naksha~books`)_. All [books] in this collection are uniquely identifiable by the database-number and feature-number. Beware that [books] are immutable, therefore, the global [books] collection does not have a _HISTORY_ section. The collection stores all [books] of this database, and all cached [books] of other databases. In other words, all [books] always have the same `catalog_number` and `collection_number`.
+`gbfn` is the feature number of a global book in the same database. The book is an ordinary `naksha.Book` feature in `naksha~admin` / `naksha~books`, at immutable CREATE version `4`. Its row identity identifies the book; its feature stores `memberValues` and optional `memberNames`. The collection's current default is only for new encodings; it must not change how an existing row is decoded.
 
 The `local` [book] is used by the **JBON** encoder to reuse values that occur multiple times in the actual `feature`, i.e. to deduplicate strings or objects. The same way the `global` [book] is used for cross tuple value deduplication. The `members` [book] is used by the application to relocate parts of the `feature` into dedicated storage slots. The `members` [book] **MUST** only contain _**units**_ that are [indexable].
 
 All members need to be specified within the collection definition, including an `index` from 0 to _n_ and a `path`. Deleting a member will just flag it as deleted, and in new encoded `members` [books] the corresponding slot **MUST** be set to `undefined`.
 
 #### Encoding
-To convert a [GeoJSON] _feature_ into a tuple, the application has two options.
+The application prepares the row identity, relocated values and reference map before encoding. The root must remain an Object even when a global book provides some of its keys or child values.
 
-The most common option is to provide the collection definition, the _feature_, and the `global` [book] to the encoder:
 
-```java
-@NotNull JbonTuple encode(
-    @NotNull CollectionProxy collection,
-    @NotNull FeatureProxy feature,
-    @Nullable BookProxy global_book
-);
-```
-
-The encoder will convert the _feature_ into a tuple and fill the `members` [book] with the relocated values, as specified by the given collection. So, it will automatically relocate properties from the _feature_ into the `members` [book] as specified in the collection definition, and fail with an exception should any of the properties have a value that is not [indexable].
-
-The second option is a rather low-level option, used when ultimate efficiency in storage size is needed. This option is to provide the collection definition, the `feature_id`, `feature_number`, `version`, `next_version`, `global` [book], the `index` in the global [book] of the _feature_ template, and a `members` [book] with the actual values to store. This will encode a tuple where the _feature_ is just a reference into the `global` [book] that **MUST** be located at the given `index` as an [Object], encoding the _feature_. This template feature **MUST** contain pre-defined relocations into the `members` [book]. The given `members` [book] then should contain all the values being referred by the template:
-
-```java
-@NotNull JbonTuple encode(
-    @NotNull CollectionProxy collection,
-    @Nullable String id,
-    long feature_number, // If the `id` is given (not null), then the `feature_number` is ignored, because it is calculated from the id
-    long version,
-    // Note: All invalid values, less than 1 or greater than MAX version (9_007_199_254_740_987L), are encoded as HEAD (9_007_199_254_740_991L) 
-    long next_version,
-    @NotNull BookProxy global_book,
-    int index,
-    @NotNull BookProxy members_book
-);
-```
-
-This means that there is no `local` [book] in the tuple, and the feature is encoded using a 2, 3 or 5 byte [reference]. All other values are located in dedicated storage members.
-
-For efficient storage implementations, like i.e. `lib-psql`, such a low-level optimized tuple _(without identifier)_ is stored with only 26- to 31-byte overhead in the _HEAD_ table. So, `lib-psql` will actually store the tuple split into columns, with `fn` as PostgreSQL `int8`/`bigint` _(8 byte)_, `version` as `int8`/`bigint` _(8 byte)_, `id` as `text` _(0 byte)_, `global_book_fn` as `int8`/`bigint` _(8 byte)_, and `feature` being a [reference] into `global` [book] _(2, 3 or 5 byte)_. All other columns are filled from the `members` [book]. When `lib-psql` reads the feature, it re-creates the _header_ from these columns, and then appends the `feature`. Normal features will have a bigger overhead, because they require a `feature` encoding, and most likely a `local` [book] after the `feature`.
 
 #### Decoding
 When reading a tuple, the application can directly access the tuple, avoiding the conversion of the tuple into a [GeoJSON] _feature_. Otherwise, it can ask the decoder to convert the tuple into a [GeoJSON] _feature_. This does not require the collection definition, because the _feature_ will have [reference] into the `members` [book] for those values that have been relocated from the `feature` into the `members` [book] using a path-definition. However, the decoder needs the `global` and `members` [books].
@@ -927,7 +847,7 @@ When reading a tuple, the application can directly access the tuple, avoiding th
 The design allows replicas to re-encode features. Assuming the replica wants to index additional properties of the _feature_, it can convert a tuple into a [GeoJSON] _feature_ and then use the automatic conversion of `lib-data` to convert this _feature_ into another tuple with more _(or fewer)_ `members`. The _feature_ will still have the same hash, but be encoded differently, maybe even using a special `global` [book] to improve compression. The tuple does have the same tuple-number, and it will be logically the same.
 
 #### Logical Bytes
-The [logical bytes] of a tuple are calculated by adding the **lead-in** `1111_1000`, then the 32-bit BE integer size in bytes, and then the [logical bytes] of the `feature`. This means the [logical bytes] do not contain any [book] anymore.
+The logical bytes of the feature are the [logical bytes] of the resolved Object. Storage row metadata and the local Book suffix are not additional feature values.
 
 #### JSON
 Tuples are exposed as normal [GeoJSON] features with the additional properties `tn`, a string encoding the [tuple-number] of the _feature_, and _(optionally)_ the `nv`, storing the next version. This is only done, when the feature comes from _HISTORY_, for _HEAD_ features `nv` is not exposed. Therefore, a feature without `nv` has by definition _HEAD_ as next-version. They do not need any [books], because they are always fully decoded.
@@ -955,7 +875,7 @@ In [JSON] the [TWKB] is stringified using the types specified in [GeoJSON] speci
 ---
 
 ### ByteArray (10)
-The binary structure is used to store binary content, actually byte-arrays of custom data. The **lead-in** of a binary is `11ss_1010`; with `ss` encoding the size of the size, as usual. The binary format is like:
+The ByteArray structure stores raw bytes. The **lead-in** is `11ss_1010`, with `ss` encoding the width of the size field. If metadata is needed, store it alongside the ByteArray in an [Object].
 
 | Name        | Type         | Description                                                           |
 |-------------|--------------|-----------------------------------------------------------------------|
@@ -970,51 +890,9 @@ The size of the `data` matches the remaining bytes implied by `byte_size` minus 
 The [logical bytes] of a byte-array are calculated by adding the **lead-in** `1111_1010`, then the byte-size as 32-bit BE integer, followed by the `data`.
 
 #### JSON
-In [JSON] and [XML] the binary is encoded as a string using the [data URL scheme] with mime-type being `naksha/int8a`. The actual payload is [base64] encoded:
+In [JSON] and [XML], the ByteArray is encoded as a string using the [data URL scheme] with media type `naksha/int8a` and a [base64]-encoded payload:
 
 `data:naksha/int8a;base64,<data>`
-
----
-
----
-
-### Binary (11)
-The binary structure is used to store binary content, actually byte-arrays of custom data. The **lead-in** of a binary is `11ss_1011`; with `ss` encoding the size of the size, as usual. The binary format is like:
-
-| Name        | Type         | Description                                                                                                       |
-|-------------|--------------|-------------------------------------------------------------------------------------------------------------------|
-| lead_in     | `byte`       | The **lead-in** byte, `11ss_1011`.                                                                                |
-| byte_size   | `int32`      | The total size of the structure, including the **lead-in**, in bytes.                                             |
-| mime_type   | [string]?    | The MIME-Type of the binary, if `null`, defaults to `application/octet-stream` from the `const` book.             |
-| compression | [string]?    | The compression algorithm used; `null` if not compressed.                                                         |
-| target_size | [int]?       | If a compression algorithm is used, the amount of decompressed bytes _(for buffer allocation)_; otherwise `null`. |
-| parameters  | [Dictionary] | The dictionary with additional parameters _(can be an empty dictionary, so only 1 byte)_.                         |
-|             |              |                                                                                                                   |
-| data        | `byte[]`     | The bytes of the binary.                                                                                          |
-
-The dedicated `compression` parameter and `target_size` are used to make it easier to extract the binary, when it is compressed. It specifically allows to allocate the target buffer upfront, in the correct size, very helpful for `LZ4` extraction. Encoders should prefer a const-book reference for known compression algorithms (e.g. `GZIP`, `LZ4`). It is allowed to use compression algorithms that are not explicitly proposed, so `zstd`, `snappy`, ... The application has to provide the decoder with a plugin to inflate and deflate binaries for custom algorithms.
-
-The size of the `data` matches the remaining bytes implied by `byte_size` minus the header size.
-
-The dedicated [MIME type] parameter is used to identify the type of the binary, normally values from the [IANA media types] are used. If no official MIME type is available, an own one should be used. For example HERE will use `application/twkb` for TWKB binaries, and `application/jbon` for **JBON** binaries. If no MIME type is available, `application/octet-stream` should be expected, resulting in a simple `byte[]`.
-
-#### Logical Bytes
-The [logical bytes] of a binary are calculated by adding the **lead-in** `1111_1011`, then the byte-size as 32-bit BE integer, followed by the `mime_type`, followed by the [logical bytes] of all `parameters`, and finally by the inflated `data`. Therefore, in the [logical bytes] the `compression`, and `target_size` are ignored.
-
-If the `mime_type` is `null` or `undefined`, then the [logical bytes] must encode the UTF16-string `application/octet-stream`.
-
-If `parameters` is `null` or `undefined`, the [logical bytes] encode an empty dictionary _(**lead-in** `1100_0101`, 1 byte)_.
-
-If a custom compression is used, then the encoder and decoder need a plugin to deflate or inflate the data. If that is not provided, an error should be raised by encoders and/or decoders.
-
-#### JSON
-In [JSON] and [XML] the binary is encoded as a string using the [data URL scheme]. The general syntax is:
-
-`data:<mime-type>[;<parameter>]*[;base64]+,<data>`
-
-For example `data:application/twkb;base64,{encoded-data}`. The `mime_type` is encoded as [media-type] of the [data URL]. The `parameters` are added as parameters to the [media-type]. For example, a binary using some parameters, with `mime_type` being `application/foo` can look like `data:application/foo;compression=GZIP;target_size=123456;charset=UTF-8;base64,eyJ4IjoxfQ==`. A timestamp is, e.g., encoded as `data:naksha/timestamp,12345678`.
-
-When serializing to a [data URL], the encoder **MUST** output `compression` and `target_size` as URL parameters first, then merge in the `parameters` dictionary entries (sorted).
 
 ---
 
@@ -1215,7 +1093,7 @@ All numbers in the `Number` column are **decimal** indices into the `const` book
 | `24`   | `UTF_32`                   | `UTF-32`                   | UTF-32 in platform encoding.                                                                                                |
 | `25`   | `UTF_32BE`                 | `UTF-32BE`                 | UTF-32 in big-endian byte-order _(network byte order)_.                                                                     |
 | `26`   | `UTF_32LE`                 | `UTF-32LE`                 | UTF-32 in little-endian byte-order.                                                                                         |
-| `29`   | `CHARSET`                  | `charset`                  | The character-set being used in a [Binary] _(or other places)_.                                                             |
+| `29`   | `CHARSET`                  | `charset`                  | Character-set metadata key.                                                                                                 |
 |        |                            |                            |                                                                                                                             |
 | `30`   | `NAKSHA`                   | `Naksha`                   |                                                                                                                             |
 | `31`   | `GEO_JSON`                 | `GeoJSON`                  |                                                                                                                             |
@@ -1262,7 +1140,7 @@ All numbers in the `Number` column are **decimal** indices into the `const` book
 | `93`   | `APPLICATION_FLOAT64A`     | `application/float64a`     | The custom MIME-type for a 64-bit floating-point-array _(`double[]` / `Float64Array`)_.                                     |
 | `94`   | `APPLICATION_FLOAT128A`    | `application/float128a`    | The custom MIME-type for a 128-bit floating-point-array.                                                                    |
 |        |                            |                            |                                                                                                                             |
-| `100`  | `CONTENT_ENCODING`         | `content-encoding`         | The encoding or compression algorithm being used in a [Binary] _(or other places)_.                                         |
+| `100`  | `CONTENT_ENCODING`         | `content-encoding`         | Content-encoding metadata key.                                                                                              |
 | `101`  | `GZIP`                     | `GZIP`                     | The binary is [GZIP] compressed.                                                                                            |
 | `102`  | `LZ4`                      | `LZ4`                      | The binary is [LZ4] compressed.                                                                                             |
 
@@ -1289,10 +1167,9 @@ public enum JbonUnitType {
   TUPLE,
   TAG_LIST,
   MAP,
-  DICTIONARY,
   TAG_MAP,
   TWKB,
-  BINARY
+  BYTE_ARRAY
 }
 public enum JbonBookType {
   LOCAL, // 0
@@ -1497,8 +1374,8 @@ public interface IJbonStruct {
   @NotNull JbonUnit unit();
 }
 
-public final class JbonBinary implements IJbonStruct {
-  public JbonBinary(@NotNull JbonUnit unit) { this.unit = unit; }
+public final class JbonByteArray implements IJbonStruct {
+  public JbonByteArray(@NotNull JbonUnit unit) { this.unit = unit; }
   private final @NotNull JbonUnit unit;
   @Override public @NotNull JbonUnit unit() { return unit; }
 }
@@ -1700,16 +1577,13 @@ The following changes are introduced in version 2 of this specification, compare
   - It is important to logically compare _**units**_.
   - It as well allows to compare _**units**_ without identifiers to those being already in the storage. It only requires a secondary compare hash, that limits the hash to significant members, which is simply done by removing the values that should not be part of the hash, then calculate the _logical bytes_, hash them and compare the hash and _logical bytes_.
   - Therefore, the _logical bytes_ is a real unique identifier of _**units**_.
-- The dictionaries have been renamed into `books`.
-  - This is as well strongly linked to the _logical bytes_, without them, it would be rather as useless as the dictionary, which effectively only stored strings.
-  - So, books now really store deep structures and allow deduplication of whole objects in a standardized simplified way!
+- JBON1 dictionaries were replaced with books, which can store structured values and deduplicate whole objects as well as strings.
   - All references address one `memberValues` array per book. `memberNames` is parallel metadata, and the optional book identity uses two Naksha `Id` pairs.
 - Improved the way some values are encoded
   - So, add `uint56` and `uint24`, which are useful as they allocate a fixed space, which again simplifies encoders.
-- Added the `Tuple` structure, which is a special wrapper for an `Object`, which is used to exchange data between services and storages.
-  - This replaces the really weird previous definition of features.
+- Naksha runtime features are headerless Object units with an optional local Book suffix, not a Tuple wire type.
 - Added the `TupleNumber` structure to address single tuples or arrays of tuples efficiently with shared header components.
-- Added the `Binary` structure for arbitrary byte arrays.
+- Added the `ByteArray` structure for raw bytes without metadata.
 - Added the `TWKB` structure for compact geometry encoding.
 - Added the `const` book with a curated set of well-known values _(charsets, MIME types, etc.)_ to avoid encoding them repeatedly.
 - Added the `@type` escape rule for objects that have a member literally named `@type`.
@@ -1770,8 +1644,7 @@ The following changes are introduced in version 2 of this specification, compare
 [structure]: #structures
 [Structures]: #structures
 [structures]: #structures
-[Binary]: #binary-10
-[binary]: #binary-10
+[ByteArray]: #bytearray-10
 [binaries]: #binary-10
 [Array]: #array-0
 [array]: #array-0
@@ -1787,9 +1660,6 @@ The following changes are introduced in version 2 of this specification, compare
 [objects]: #object-3
 [TagMap]: #tags-4
 [tags]: #tags-4
-[Dictionary]: #dictionary-5
-[dictionary]: #dictionary-5
-[dict]: #dictionary-5
 [Book]: #book-6
 [book]: #book-6
 [books]: #book-6
@@ -1797,9 +1667,9 @@ The following changes are introduced in version 2 of this specification, compare
 [tuple number array]: #tuplenumberarray-7
 [tuple-number array]: #tuplenumberarray-7
 [tuple-number-array]: #tuplenumberarray-7
-[Tuple]: #tuple-8
-[tuple]: #tuple-8
-[tuples]: #tuple-8
+[Tuple]: #naksha-rows-and-feature-payload
+[tuple]: #naksha-rows-and-feature-payload
+[tuples]: #naksha-rows-and-feature-payload
 [TWKB]: #twkb-9
 [twkb]: #twkb-9
 [UTF16-String]: #utf16-string-15
@@ -1832,7 +1702,6 @@ The following changes are introduced in version 2 of this specification, compare
 [binary64]: https://en.wikipedia.org/wiki/Double-precision_floating-point_format
 [binary128]: https://en.wikipedia.org/wiki/Quadruple-precision_floating-point_format
 [ICU4J]: https://mvnrepository.com/artifact/com.ibm.icu/icu4j
-[IANA media types]: https://www.iana.org/assignments/media-types/media-types.xhtml
 [data URL scheme]: https://www.rfc-editor.org/rfc/rfc2397
 [data URL]: https://www.rfc-editor.org/rfc/rfc2397
 [data URLs]: https://www.rfc-editor.org/rfc/rfc2397
@@ -1842,10 +1711,7 @@ The following changes are introduced in version 2 of this specification, compare
 [GZIP]: https://www.rfc-editor.org/rfc/rfc1952
 [LZ4]: https://lz4.org/
 [MIME-Type]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types
-[MIME Type]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types
-[MIME type]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types
 [MIME-type]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types
-[mime type]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types
 [mime-type]: https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/MIME_types
 [HERE]: https://www.here.com/
 [MurMur3]: https://en.wikipedia.org/wiki/MurmurHash

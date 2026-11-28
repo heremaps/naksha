@@ -21,7 +21,6 @@ package com.here.naksha.lib.view;
 import kotlin.reflect.KClass;
 import naksha.base.Id;
 import naksha.base.Platform;
-import naksha.jbon.JbDictionary;
 import naksha.model.AbstractStorage;
 import naksha.model.IStreamSession;
 import naksha.model.SessionOptions;
@@ -67,16 +66,6 @@ public class View extends AbstractStorage<NakshaStorage> implements IView {
   }
 
   public @NotNull naksha.model.DataEncoding getDataEncoding(@Nullable Object feature, @Nullable Object context) {
-    throw new NotImplementedException("Not supported by View storage");
-  }
-
-  @Override
-  public @Nullable JbDictionary getDictionary(@NotNull String id) {
-    throw new NotImplementedException("Not supported by View storage");
-  }
-
-  @Override
-  public @Nullable JbDictionary getEncodingDictionary(@Nullable Object feature, @Nullable Object context) {
     throw new NotImplementedException("Not supported by View storage");
   }
 

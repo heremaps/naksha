@@ -344,10 +344,12 @@ ORDER BY c.$order
           val newCc = (cursor.column(returnedCc) as? String)?.toInt()
           if (version == input.tuple.version && !(input.op == PgMutationOp.UPSERT && previous != null && cc != null)) input.tuple
           else {
-            val book = MemberValuesBook.copyOf(input.tuple.membersBook)
-            book.setNamedValue(StandardMembers.TN, TupleNumber.copy(input.tuple.tupleNumber, version = version))
-            if (newCc != null) book.setNamedValue(StandardMembers.ChangeCount.name, newCc)
-            Tuple(input.tuple.featureBytes, book)
+             val book = MemberValuesBook.copyOf(input.tuple.membersBook)
+             val tn = TupleNumber.copy(input.tuple.tupleNumber, version = version)
+             val row = input.tuple.rowData
+             if (row == null) book.setNamedValue(StandardMembers.TN, tn)
+             if (newCc != null) book.setNamedValue(StandardMembers.ChangeCount.name, newCc)
+             input.tuple.copy(membersBook = book, rowData = row?.copy(tn = tn))
           }
         } else if (old != null && output != null) {
           for (column in output.columns) {

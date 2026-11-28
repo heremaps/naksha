@@ -392,54 +392,6 @@ AS $$
   SELECT COALESCE(author_ts, updated_at)
 $$;
 
-CREATE OR REPLACE FUNCTION naksha_jbon_feature_to_json(jbon bytea) RETURNS json
-LANGUAGE 'plv8' IMMUTABLE PARALLEL SAFE STRICT
-SET search_path FROM CURRENT
-AS $$
-  if (typeof require !== "function") {
-    plv8.find_function("es_modules_init")();
-    if (typeof require !== "function") {
-      plv8.elog(ERROR, "Failed to initialize module system");
-    }
-  }
-  const { Platform } = require("naksha_base");
-  const { JbFeatureDecoder } = require("naksha_jbon");
-  let decoder = new JbFeatureDecoder();
-  decoder.mapBytes(jbon);
-  return Platform.toJson(decoder.toAnyObject());
-$$;
-
-CREATE OR REPLACE FUNCTION naksha_jbon_feature_to_jsonb(jbon bytea) RETURNS jsonb
-LANGUAGE 'sql' IMMUTABLE PARALLEL SAFE STRICT
-SET search_path FROM CURRENT
-AS $$
-  SELECT naksha_jbon_feature_to_json(jbon)::jsonb
-$$;
-
-CREATE OR REPLACE FUNCTION naksha_jbon_map_to_json(jbon bytea) RETURNS json
-LANGUAGE 'plv8' IMMUTABLE PARALLEL SAFE STRICT
-SET search_path FROM CURRENT
-AS $$
-  if (typeof require !== "function") {
-    plv8.find_function("es_modules_init")();
-    if (typeof require !== "function") {
-      plv8.elog(ERROR, "Failed to initialize module system");
-    }
-  }
-  const { Platform } = require("naksha_base");
-  const { JbFeatureDecoder } = require("naksha_jbon");
-  let decoder = new JbFeatureDecoder();
-  decoder.mapBytes(jbon);
-  return Platform.toJson(decoder.toMap());
-$$;
-
-CREATE OR REPLACE FUNCTION naksha_jbon_map_to_jsonb(jbon bytea) RETURNS jsonb
-LANGUAGE 'sql' IMMUTABLE PARALLEL SAFE STRICT
-SET search_path FROM CURRENT
-AS $$
-  SELECT naksha_jbon_map_to_json(jbon)::jsonb
-$$;
-
 -- TODO: pass a members book once member-ref encoding done
 CREATE OR REPLACE FUNCTION naksha_jbon2_feature_to_json(jbon bytea) RETURNS json
 LANGUAGE 'plv8' IMMUTABLE PARALLEL SAFE STRICT
@@ -451,9 +403,8 @@ AS $$
       plv8.elog(ERROR, "Failed to initialize module system");
     }
   }
-  const { Platform } = require("naksha_base");
-  const { JbDecoder2 } = require("naksha_jbon");
-  let decoder = new JbDecoder2();
+  const { Platform, JbDecoder } = require("naksha_base");
+  let decoder = new JbDecoder();
   decoder.mapBytes(jbon);
   return Platform.toJson(decoder.toAnyObject());
 $$;
@@ -485,21 +436,13 @@ BEGIN
 
   first_byte = get_byte(feature, 0);
 
-  -- JBON2 magic '@JB\x02'
-  IF length(feature) >= 4
-     AND first_byte = 64
-     AND get_byte(feature, 1) = 74
-     AND get_byte(feature, 2) = 66
-     AND get_byte(feature, 3) = 2 THEN
+  -- The runtime payload starts with one headerless JBON2 Object (11ss_0011).
+  IF (first_byte & 207) = 195 THEN
     RETURN naksha_jbon2_feature_to_jsonb(feature);
   END IF;
 
-  -- JSON: '{', '[', or whitespace (space/tab/LF/CR)
-  IF first_byte IN (123, 91, 32, 9, 10, 13) THEN
-    RETURN convert_from(feature, 'UTF8')::jsonb;
-  END IF;
-
-  RETURN naksha_jbon_feature_to_jsonb(feature);
+  RAISE EXCEPTION 'Unsupported feature encoding: expected JBON2 or GZIP-compressed JBON2'
+    USING ERRCODE = '22000';
 END $$;
 
 -- Geometries are always stored as raw `TWKB`.

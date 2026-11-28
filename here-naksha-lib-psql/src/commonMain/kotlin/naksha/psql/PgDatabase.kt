@@ -11,11 +11,13 @@ import naksha.base.NakshaError.NakshaErrorCompanion.STORAGE_ID_MISMATCH
 import naksha.base.Platform.PlatformCompanion.logger
 import naksha.base.fn.Fn0
 import naksha.base.fn.Fx0
+import naksha.jbon.JbBook
 import naksha.model.Naksha
 import naksha.model.NakshaVersion
 import naksha.model.NewTuple
 import naksha.model.Tuple
 import naksha.model.objects.NakshaAdmin
+import naksha.model.objects.NakshaBook
 import naksha.model.objects.NakshaDatabase
 import naksha.psql.PgUtil.PgUtilCompanion.quoteIdent
 import kotlin.js.JsExport
@@ -143,6 +145,38 @@ abstract class PgDatabase(
   override val pgAdminBooks: PgCollection
     get() = _pgAdminBooks ?: throw notInitialized("PgDatabase")
   private var _pgAdminBooks: PgCollection? = null
+
+  private val globalBooks = AtomicMap<Long, JbBook>()
+  private val bookLoadLocks = Array(64) { Platform.newLock() }
+
+  /** Publish only after committing the book's row. @since 3.0 */
+  internal fun publishGlobalBook(book: JbBook): JbBook = globalBooks.putIfAbsent(book.featureNumber!!, book) ?: book
+
+  internal fun cachedGlobalBook(number: Long): JbBook? = globalBooks[number]
+
+  /** Read an immutable book row from the fixed admin collection. Concurrent readers can share the published snapshot. @since 3.0 */
+  internal fun readGlobalBook(conn: PgConnection, number: Long): JbBook? {
+    globalBooks[number]?.let { return it }
+    return bookLoadLocks[number.hashCode() and (bookLoadLocks.size - 1)].acquire().use {
+      globalBooks[number] ?: loadGlobalBook(conn, number)
+    }
+  }
+
+  private fun loadGlobalBook(conn: PgConnection, number: Long): JbBook? {
+    val collection = pgAdminBooks
+    val rows = PgRows().withCollection(collection)
+    val sql = "SELECT * FROM ${collection.qualifiedName} WHERE fn = $1 AND version = ${NakshaBook.GLOBAL_STORAGE_VERSION} AND nv = ${Version.HEAD.number}"
+    conn.prepare(sql, arrayOf(PgType.INT64.text)).use { plan ->
+      plan.execute(arrayOf(Id.featureNumberToOrdinal(number))).fetch().use { rows.readAll(it) }
+    }
+    if (rows.size == 0) return null
+    if (rows.size != 1) throw illegalState("Duplicate global book row for feature number $number")
+    val row = rows[0] ?: throw illegalState("Global book row has no payload: $number")
+    if (row.globalBookTn != null) throw illegalState("A stored global book cannot depend on another global book")
+    val book = row.decodeBook()
+    if (book.bookType != naksha.jbon.BookType.GLOBAL_BOOK) throw illegalState("Stored book is not global: $number")
+    return publishGlobalBook(book.snapshot(id))
+  }
 
   /**
    * Opens and initialized the database.

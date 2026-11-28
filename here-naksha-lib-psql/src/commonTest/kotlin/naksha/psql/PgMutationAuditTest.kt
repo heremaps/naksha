@@ -42,17 +42,14 @@ class PgMutationAuditTest : PgTestBase(collection = null) {
         assertEquals(Int.MAX_VALUE, deleted.tuple.membersBook[StandardMembers.ChangeCount.name])
         assertEquals(Action.DELETE, deleted.tuple.action)
         conn.execute("ROLLBACK TO SAVEPOINT audit_delete_boundary").close()
-        val book = HeapBook.copyOf(original.membersBook)
-        book.put(StandardMembers.TN, TupleNumber.copy(original.tupleNumber, version = (original.version and -4L) + 4L))
-        val incoming = NewTuple(Tuple(original.featureBytes, book), null)
+        val incoming = NewTuple(original.copy(rowData = original.rowData!!.copy(
+          tn = TupleNumber.copy(original.tupleNumber, version = (original.version and -4L) + 4L))), null)
         val updated = storage.database.rows_upsert(conn, pgCollection.catalogId, pgCollection.id, listOf(incoming), history, pgCollection.columns)[0]
         assertEquals(Int.MAX_VALUE, updated.tuple.membersBook[StandardMembers.ChangeCount.name])
         assertEquals(Action.UPDATE, updated.tuple.action)
 
-        val overflowBook = HeapBook.copyOf(incoming.tuple.membersBook)
-        overflowBook.put(StandardMembers.TN, TupleNumber.copy(incoming.tuple.tupleNumber,
-          version = (updated.tuple.version and -4L) + 4L))
-        val overflow = Tuple(incoming.tuple.featureBytes, overflowBook)
+        val overflow = incoming.tuple.copy(rowData = incoming.tuple.rowData!!.copy(
+          tn = TupleNumber.copy(incoming.tuple.tupleNumber, version = (updated.tuple.version and -4L) + 4L)))
         val upsertError = assertFailsWith<NakshaException> {
           storage.database.rows_upsert(conn, pgCollection.catalogId, pgCollection.id, listOf(NewTuple(overflow)), history, pgCollection.columns)
         }.error

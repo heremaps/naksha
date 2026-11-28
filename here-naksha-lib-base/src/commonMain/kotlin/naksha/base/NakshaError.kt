@@ -264,7 +264,7 @@ open class NakshaError() : AnyObject() {
         const val CATALOG_NOT_FOUND = "MapNotFound"
 
         /**
-         * A [dictionary-manager][naksha.jbon.IDictManager] does not exist, but is expected to exist.
+         * The dictionary manager does not exist, but is expected to exist. Reserved for legacy callers.
          *
          * @since 3.0.0
          */

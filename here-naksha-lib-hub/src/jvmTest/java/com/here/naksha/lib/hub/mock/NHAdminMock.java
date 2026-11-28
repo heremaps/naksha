@@ -34,7 +34,6 @@ import kotlin.reflect.KClass;
 import naksha.base.Id;
 import naksha.base.Platform;
 import naksha.base.PlatformLock;
-import naksha.jbon.JbDictionary;
 import naksha.model.*;
 import naksha.base.NakshaError;
 import naksha.model.objects.NakshaCollection;
@@ -169,13 +168,4 @@ public class NHAdminMock extends AbstractStorage<Config> {
     return Platform.newLock();
   }
 
-  @Override
-  public @Nullable JbDictionary getDictionary(@NotNull String id) {
-    throw new UnsupportedOperationException("Not yet supported by NHAdminMock");
-  }
-
-  @Override
-  public @Nullable JbDictionary getEncodingDictionary(@Nullable Object feature, @Nullable Object context) {
-    throw new UnsupportedOperationException("Not yet supported by NHAdminMock");
-  }
 }

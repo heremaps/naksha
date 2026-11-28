@@ -323,6 +323,10 @@ open class PgWriter internal constructor(
             start = i
           }
         }
+        for (write in pgWrites) {
+          val state = write.tuple ?: continue
+          write.tuple = session.attachGlobalBook(state, conn)
+        }
         // Drop physical data only after every logical mutation has passed validation.
         for (write in collectionDrops) storage.database.collection_drop_if_exists(conn, write.dbCatalog.schema, write.id.tableName())
         for (write in catalogDrops) storage.database.catalog_drop_schema(conn, write.id.schemaName())
@@ -338,6 +342,8 @@ open class PgWriter internal constructor(
         session.invalidatePgCatalog(pgWrite.id.intValue)
       } else if (pgWrite.isCollectionModification) {
         session.invalidatePgCollection(pgWrite.dbCatalog.id.intValue, pgWrite.id.intValue)
+        val state = pgWrite.tuple
+        if (state != null && !state.isTombstone) session.stageCollectionPublication(PgCollection(pgWrite.dbCatalog.id, state))
       }
     }
 
@@ -409,6 +415,9 @@ open class PgWriter internal constructor(
       val dbCollection: PgCollection = session.getPgCollection(catalogNumber, collectionNumber, conn)
         ?: throw collectionNotFound("The write #${pgWrite.i} refers to not existing collection '$collectionId'")
       pgWrite.dbCollection = dbCollection
+      if (dbCollection.catalogId == database.pgAdminBooks.catalogId && dbCollection.id == database.pgAdminBooks.id) {
+        throw illegalArg("Global books are immutable; use storeGlobalBook to create one")
+      }
 
       // Ensure the feature is of the correct type.
       val id = pgWrite.id
@@ -432,10 +441,14 @@ open class PgWriter internal constructor(
           catalog.databaseId = databaseId
           pgWrite.feature = catalog
         } else if (pgWrite.isCollectionModification) {
-          val collection = feature as? NakshaCollection ?: feature.proxy(NakshaCollection::class)
+          val collection = (feature as? NakshaCollection ?: feature.proxy(NakshaCollection::class))
+            .copy<NakshaCollection>(recursive = true)
           if (op == WriteOp.CREATE || op == WriteOp.UPDATE || op == WriteOp.UPSERT) {
             val existing = if (op == WriteOp.UPDATE || op == WriteOp.UPSERT) session.getPgCollection(catalogNumber, id.intValue, conn) else null
             prepareCollectionLayout(collection, existing?.naksha)
+            collection.defaultGlobalBookId?.let { bookId ->
+              if (session.getGlobalBook(Id(bookId)) == null) throw illegalArg("Unknown default global book: $bookId")
+            }
           }
           collection.databaseId = databaseId
           val partitions = collection.partitions

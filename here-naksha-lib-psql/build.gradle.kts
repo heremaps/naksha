@@ -12,9 +12,6 @@ kotlin {
         commonMain {
             dependencies {
                 api(project(":here-naksha-lib-base"))
-                api(project(":here-naksha-lib-jbon"))
-                api(project(":here-naksha-lib-geo"))
-                api(project(":here-naksha-lib-model"))
             }
         }
         jvmMain {

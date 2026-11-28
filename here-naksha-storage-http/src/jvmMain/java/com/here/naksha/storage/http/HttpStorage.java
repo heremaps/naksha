@@ -25,7 +25,6 @@ import com.here.naksha.lib.circuitbreaker.CircuitBreakerProvider;
 import com.here.naksha.lib.circuitbreaker.ICircuitBreaker;
 import kotlin.reflect.KClass;
 import naksha.base.*;
-import naksha.jbon.JbDictionary;
 import naksha.model.*;
 import naksha.model.objects.NakshaStorage;
 import org.apache.commons.lang3.NotImplementedException;
@@ -144,16 +143,6 @@ public class HttpStorage extends AbstractStorage<NakshaStorage> {
   }
 
   public @NotNull naksha.model.DataEncoding getDataEncoding(@Nullable Object feature, @Nullable Object context) {
-    throw new NotImplementedException("Not supported by HTTP storage");
-  }
-
-  @Override
-  public @Nullable JbDictionary getDictionary(@NotNull String id) {
-    throw new NotImplementedException("Not supported by HTTP storage");
-  }
-
-  @Override
-  public @Nullable JbDictionary getEncodingDictionary(@Nullable Object feature, @Nullable Object context) {
     throw new NotImplementedException("Not supported by HTTP storage");
   }
 

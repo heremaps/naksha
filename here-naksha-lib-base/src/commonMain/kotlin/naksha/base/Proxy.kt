@@ -54,6 +54,8 @@ abstract class Proxy : PlatformObject {
         fun <T : Any> box(raw: Any?, klass: KClass<out T>, alternative: T? = null, init: Fn0<out T?>? = null): T? {
             val data = unbox(raw)
             if (isNil(data)) return if (init != null) init.call() else alternative
+            // Kotlin/JS ByteArray is a typed JS object, but must not be wrapped as a Map or List.
+            if (data is ByteArray && klass.isInstance(data)) return data as T
 
             // The data value is a complex object
             if (!Platform.isScalar(data) && data is PlatformObject) {

@@ -19,7 +19,6 @@
 package com.here.naksha.lib.heapcache;
 
 import naksha.base.PlatformMap;
-import naksha.jbon.IDictManager;
 import naksha.model.*;
 import com.here.naksha.lib.core.storage.IMasterTransaction;
 import com.here.naksha.lib.core.storage.IReadTransaction;
@@ -219,12 +218,6 @@ public class HeapCache implements IStorage {
   @NotNull
   @Override
   public Row featureToRow(@NotNull PlatformMap feature) {
-    return null;
-  }
-
-  @NotNull
-  @Override
-  public IDictManager dictManager(@NotNull NakshaContext nakshaContext) {
     return null;
   }
 
