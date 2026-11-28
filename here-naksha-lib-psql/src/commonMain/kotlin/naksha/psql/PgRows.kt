@@ -11,6 +11,7 @@ import naksha.base.NakshaException
 import naksha.base.Platform.PlatformCompanion.fromJSON
 import naksha.base.Platform.PlatformCompanion.toJSON
 import naksha.base.TupleNumber
+import naksha.base.Version
 import naksha.model.objects.MemberType
 import naksha.base.internalError
 import naksha.base.proxy
@@ -30,6 +31,7 @@ import naksha.model.objects.MemberType.MemberType_C.TAG_LIST
 import naksha.model.objects.MemberType.MemberType_C.TAG_MAP
 import naksha.model.objects.MemberType.MemberType_C.TUPLE_NUMBER
 import naksha.model.objects.StandardMembers.StandardMembers_C.FeatureBytes
+import naksha.model.objects.StandardMembers.StandardMembers_C.GlobalBookFeatureNumber
 import naksha.model.objects.StandardMembers.StandardMembers_C.Id
 import naksha.model.objects.StandardMembers.StandardMembers_C.NextVersion
 import naksha.model.objects.StandardMembers.StandardMembers_C.Tn
@@ -312,35 +314,15 @@ internal class PgRows() {
         val fn = getColumn(0)?.get(row) as Long?
         val ver = getColumn(1)?.get(row) as Long?
         val emptyTombstone = bytes == null && ver?.let { Action.fromVersion(it) } == Action.DELETE
-        // Rebuild the members-book in the same canonical member order as Tuple.encodeFeature
-        // (collection.useMembers()) so the blob's positional member references resolve; the
-        // tuple-number is reconstructed from the split `_fn`/`_version` columns.
         val layout = collection.memberLayout
-        val membersBook = MemberValuesBook(layout.bookLayout)
+        val membersBook = MemberValuesBook(layout.customBookLayout)
         if (bytes != null && bytes !is ByteArray) throw NakshaException(ILLEGAL_STATE, "The feature root is no byte-array")
         var featureBytes = bytes as? ByteArray
         for (i in 0 until layout.size) {
-            val name = layout.nameAt(i)
-            when (name) {
-                Tn.name -> {
-                    val db = databaseNumber; val cat = catalogNumber; val col = collectionNumber
-                    val tn = if (fn != null && ver != null && db != null && cat != null && col != null)
-                        TupleNumber(db, cat, col, fn, ver) else null
-                    membersBook.setValue(i, tn)
-                }
-                NextVersion.name -> {
-                    membersBook.setValue(i, getColumn(collection.columnForBookSlot(i))?.get(row) as Long?)
-                }
-                Id.name -> {
-                    val stored = getColumn(collection.columnForBookSlot(i))?.get(row)
-                    membersBook.setValue(i, stored ?: if (fn != null && fn >= 0L) fn.toString() else if (emptyTombstone) featureId else null)
-                }
-                else -> {
-                    val pg_value = getColumn(collection.columnForBookSlot(i))?.get(row)
-                    val value = layout.typeAt(i).convert(pg_value)
-                    membersBook.setValue(i, value)
-                }
-            }
+            val slot = layout.customSlots.customIndex(i)
+            if (slot < 0) continue
+            val value = getColumn(collection.columnForCustomBookSlot(slot))?.get(row)
+            membersBook.setValue(slot, layout.typeAt(i).convert(value))
         }
         if (featureBytes == null) {
             if (!emptyTombstone) {
@@ -348,7 +330,15 @@ internal class PgRows() {
             }
             featureBytes = byteArrayOf()
         }
-        return Tuple(featureBytes = featureBytes, membersBook = membersBook)
+        val db = databaseNumber; val cat = catalogNumber; val col = collectionNumber
+        if (fn == null || ver == null || db == null || cat == null || col == null) {
+            throw NakshaException(ILLEGAL_STATE, "Missing tuple-number metadata in PostgreSQL row")
+        }
+        val tn = TupleNumber(db, cat, col, fn, ver)
+        val text = getColumn(Id.name)?.get(row) as String? ?: if (emptyTombstone) featureId else null
+        val next = getColumn(NextVersion.name)?.get(row) as Long? ?: Version.HEAD.number
+        val gbfn = getColumn(GlobalBookFeatureNumber.name)?.get(row) as Long?
+        return Tuple(featureBytes, membersBook, rowData = TupleRowData(tn, text, next, gbfn))
     }
 
     private fun toAnyListOrNull(raw: Any?): Any? {
@@ -384,10 +374,15 @@ internal class PgRows() {
         val membersBook = tuple.membersBook
         val descriptor = collection
         val indexed = membersBook is MemberValuesBook && membersBook.layout === descriptor?.memberLayout?.bookLayout
-        val END = membersBook.namesLength()
+        val custom = membersBook is MemberValuesBook && membersBook.layout === descriptor?.memberLayout?.customBookLayout
+        val END = if (membersBook.hasNames()) membersBook.length else 0
         for (i in 0 until END) {
             val memberName = membersBook.getNameAt(i) ?: continue
-            val column = if (indexed) getColumn(descriptor!!.columnForBookSlot(i)) ?: continue else getColumn(memberName) ?: continue
+            val column = when {
+                custom -> getColumn(descriptor!!.columnForCustomBookSlot(i))
+                indexed -> getColumn(descriptor!!.columnForBookSlot(i))
+                else -> getColumn(memberName)
+            } ?: continue
             val memberType = column.pgColumn.memberType
             val member_value = membersBook[i]
             // Note: The members book is required to contain correctly typed values.
@@ -414,15 +409,15 @@ internal class PgRows() {
             }
             column[row] = pg_value
         }
-        // The members-book keeps the tuple-number as a single `_tn` entry; the table splits it into the
-        // `_fn` and `_version` columns, so populate those from the tuple-number.
+        // Fixed row values never consume custom member ordinals.
         val tn = tuple.tupleNumber
         val emptyTombstone = tuple.action == Action.DELETE && tuple.featureBytes.isEmpty()
         getColumn(PgColumn.FnColumn.name)?.let { it[row] = tn.featureNumber }
         getColumn(PgColumn.VersionColumn.name)?.let { it[row] = tn.version }
         getColumn(PgColumn.NextVersionColumn.name)?.let { it[row] = tuple.nextVersion }
+        getColumn(GlobalBookFeatureNumber.name)?.let { it[row] = if (emptyTombstone) null else tuple.getMember(GlobalBookFeatureNumber) }
         // Numeric identities are derived from fn; empty tombstones retain no non-key identity.
-        getColumn(Id.name)?.let { it[row] = if (tn.featureNumber < 0L && !emptyTombstone) membersBook[Id.name] else null }
+        getColumn(Id.name)?.let { it[row] = if (tn.featureNumber < 0L && !emptyTombstone) tuple.getMember(Id) else null }
         val featureColumn = getColumn(FeatureBytes.name) ?: return
         featureColumn[row] = if (emptyTombstone) null else tuple.featureBytes
     }

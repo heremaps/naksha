@@ -83,10 +83,9 @@ public class AuthorizationEventHandler extends AbstractEventHandler {
       return event.sendUpstream();
     }
 
-    final UserRightsMatrix userRightsMatrix = ctx.getUrm();
     ServiceUserRights serviceRights = null;
 
-    if (userRightsMatrix != null) {
+    if (ctx.getUrm() instanceof UserRightsMatrix userRightsMatrix) {
       serviceRights = userRightsMatrix.get(SERVICE_NAKSHA);
 
       if (serviceRights == null) {

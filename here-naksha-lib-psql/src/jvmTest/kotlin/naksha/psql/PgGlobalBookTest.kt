@@ -1,0 +1,136 @@
+package naksha.psql
+
+import java.sql.DriverManager
+import naksha.base.Id
+import naksha.base.NakshaException
+import naksha.jbon.JbDecoder
+import naksha.model.Naksha
+import naksha.model.objects.IndexList
+import naksha.model.objects.MemberList
+import naksha.model.objects.NakshaBook
+import naksha.model.objects.NakshaCatalog
+import naksha.model.objects.NakshaCollection
+import naksha.model.objects.NakshaFeature
+import naksha.model.request.FeatureTuple
+import naksha.model.request.SuccessResponse
+import naksha.model.request.Write
+import naksha.model.request.WriteRequest
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@EnabledIfEnvironmentVariable(named = "NAKSHA_TEST_GLOBAL_BOOK_DB_URL", matches = ".+")
+class PgGlobalBookTest {
+  @Test
+  fun commitsBookAndColdReaderDecodesRowsUsingStoredBookNumber() {
+    val url = System.getenv("NAKSHA_TEST_GLOBAL_BOOK_DB_URL")
+    assertEquals(url, System.getenv("NAKSHA_TEST_PSQL_DB_URL"), "both URLs must identify the same disposable database")
+    DriverManager.getConnection(url).use { jdbc ->
+      jdbc.createStatement().use { sql ->
+        sql.executeQuery("SELECT 1 FROM pg_namespace WHERE nspname = 'naksha~admin'").use { rows ->
+          assertFalse(rows.next(), "requires fresh database; this test never clears schemas")
+        }
+      }
+    }
+    val config = PgConfig("global_book_probe").apply {
+      className = "naksha.psql.PgStorage"
+      master = PgInstanceConfig.fromUri(url)
+    }
+    val storage = PgStorage(config, true, false)
+    val options = Naksha.useAdminOptions()
+    val text = "long repeated static value supplied by the global book"
+    val id = Id("example-global-book")
+    val rollbackId = Id("rolled-back-book")
+    storage.newSession(options, false).use { writer ->
+      val staged = writer.storeGlobalBook(NakshaBook(rollbackId.text).apply { memberValues.add(text) })
+      assertEquals(staged, writer.getGlobalBook(rollbackId))
+      storage.newSession(options, true).use { reader -> assertNull(reader.getGlobalBook(rollbackId)) }
+      writer.rollback()
+    }
+    storage.newSession(options, true).use { reader -> assertNull(reader.getGlobalBook(rollbackId)) }
+
+    val catalog = NakshaCatalog(storage.id, "global_book_catalog")
+    val collection = NakshaCollection("features_with_books", catalog.id).apply {
+      databaseId = storage.id.text
+      members = MemberList()
+      indices = IndexList()
+      defaultGlobalBookId = id.text
+    }
+    val featureId = "book-backed-feature"
+    val state = storage.newSession(options, false).use { writer ->
+      val snapshot = writer.storeGlobalBook(NakshaBook(id.text).apply { memberValues.add(text) })
+      assertEquals(id.number, snapshot.featureNumber)
+      val result = writer.executeWrite(WriteRequest()
+        .add(Write().createCatalog(catalog))
+        .add(Write().createCollection(collection))
+        .add(Write().createFeature(collection, NakshaFeature(featureId).apply { setRaw("message", text) })))
+      val tuple = assertNotNull(assertIs<SuccessResponse>(result, "$result").featureTupleList[2]?.tuple)
+      assertEquals(id.number, tuple.globalBookTn?.featureNumber)
+      writer.commit()
+      tuple.tupleNumber
+    }
+
+    val cold = PgStorage(config, false, false)
+    assertNull(cold.database.cachedGlobalBook(id.number), "new storage must have an empty book cache")
+    Naksha.cache.clear(storage)
+    cold.newSession(options, true).use { reader ->
+      val reference = FeatureTuple(state)
+      reader.loadTuples(listOf(reference))
+      val stored = assertNotNull(reference.tuple)
+      assertEquals(id.number, stored.globalBookTn?.featureNumber)
+      assertEquals(text, stored.decodeFeature(null).getRaw("message"))
+      val decoder = JbDecoder().open(stored)
+      assertTrue(decoder.seek(arrayOf("message")))
+      assertEquals(text, decoder.decodeSelected())
+      assertFalse(decoder.seek(arrayOf("not-present")))
+      assertEquals(text, assertNotNull(cold.database.cachedGlobalBook(id.number))[0])
+      val withoutBook = stored.copy(globalBook = null)
+      assertFailsWith<NakshaException>("the payload must contain an actual reference, not a literal fallback") {
+        withoutBook.decodeFeature(null)
+      }
+    }
+
+    val replacementId = Id("replacement-global-book")
+    val replacementText = "second repeated static value supplied by the replacement book"
+    val catalogNumber = Id(catalog.id).intValue
+    val collectionNumber = Id(collection.id).intValue
+    val secondState = cold.newSession(options, false).use { writer ->
+      assertNotNull(writer.getMemberMap(catalogNumber, collectionNumber))
+      assertEquals(id.number, writer.getDefaultBookOf(catalogNumber, collectionNumber)?.featureNumber)
+      writer.storeGlobalBook(NakshaBook(replacementId.text).apply { memberValues.add(replacementText) })
+      val definition = assertNotNull(writer.getCollectionByNumber(catalog, collectionNumber)).copy<NakshaCollection>(recursive = true)
+      definition.defaultGlobalBookId = replacementId.text
+      val result = writer.executeWrite(WriteRequest().add(Write().updateCollection(definition, atomic = true)))
+      assertIs<SuccessResponse>(result, "$result")
+      cold.newSession(options, true).use { reader ->
+        assertEquals(id.number, reader.getDefaultBookOf(catalogNumber, collectionNumber)?.featureNumber,
+          "other sessions must see the previous default until commit")
+      }
+      writer.commit()
+      assertEquals(replacementId.number, writer.getDefaultBookOf(catalogNumber, collectionNumber)?.featureNumber)
+      val write = writer.executeWrite(WriteRequest().add(Write().createFeature(definition,
+        NakshaFeature("replacement-book-feature").apply { setRaw("message", replacementText) })))
+      val tuple = assertNotNull(assertIs<SuccessResponse>(write, "$write").featureTupleList[0]?.tuple)
+      assertEquals(replacementId.number, tuple.globalBookTn?.featureNumber)
+      writer.commit()
+      tuple.tupleNumber
+    }
+
+    val reread = PgStorage(config, false, false)
+    Naksha.cache.clear(cold)
+    reread.newSession(options, true).use { reader ->
+      val oldRef = FeatureTuple(state)
+      val newRef = FeatureTuple(secondState)
+      reader.loadTuples(listOf(oldRef, newRef))
+      assertEquals(text, assertNotNull(oldRef.tuple).decodeFeature(null).getRaw("message"))
+      assertEquals(replacementText, assertNotNull(newRef.tuple).decodeFeature(null).getRaw("message"))
+      assertEquals(replacementId.number, reader.getDefaultBookOf(catalogNumber, collectionNumber)?.featureNumber)
+    }
+  }
+}

@@ -10,7 +10,7 @@ kotlin {
         jvmMain {
             dependencies {
                 api(project(":here-naksha-lib-core"))
-                api(project(":here-naksha-lib-model"))
+                api(project(":here-naksha-lib-base"))
 
                 implementation(libs.commons.lang3)
             }

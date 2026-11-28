@@ -82,6 +82,7 @@ class PsqlStreamSession(
         protected val collection: PgCollection,
         startPosition: Long,
     ) : Stream(session, request) {
+        private val database = session.pgStorage.database
 
         /** Reads the next page via [add] and moves [readPosition] behind it; returns _false_ when there is nothing more to read. */
         protected abstract fun fetch(): Boolean
@@ -255,7 +256,13 @@ class PsqlStreamSession(
             conn.prepare(sql, types).use { plan ->
                 plan.execute(args).fetch().use { rows.readAll(it) }
             }
-            return (0 until rows.size).mapNotNull { rows[it] }
+            return (0 until rows.size).mapNotNull { row ->
+                val tuple = rows[row] ?: return@mapNotNull null
+                val number = tuple.globalBookTn?.featureNumber ?: return@mapNotNull tuple
+                val book = database.readGlobalBook(conn, number)
+                    ?: throw naksha.base.illegalState("Stored feature references missing global book $number")
+                tuple.copy(globalBook = book)
+            }
         }
 
         protected fun toStreamTuple(t: Tuple): StreamTuple = StreamTuple(

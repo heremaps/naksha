@@ -371,17 +371,18 @@ class PgDatabaseMutationCorrectnessTest {
     val first = encode(col, "first", version + 4, Action.DELETE)
     val original = encode(col, "second", version + 4, Action.DELETE).tuple
     val tn = original.tupleNumber
-    val book = HeapBook.copyOf(original.membersBook)
-    when (kind) {
-      "action" -> book.put(StandardMembers.TN, TupleNumber.copy(tn, version = version + 4))
-      "database" -> book.put(StandardMembers.TN, TupleNumber(tn.databaseNumber + 1, tn.catalogNumber, tn.collectionNumber, tn.featureNumber, tn.version))
-      "catalog" -> book.put(StandardMembers.TN, TupleNumber(tn.databaseNumber, tn.catalogNumber + 1, tn.collectionNumber, tn.featureNumber, tn.version))
-      "collection" -> book.put(StandardMembers.TN, TupleNumber.copy(tn, collectionNumber = tn.collectionNumber + 1))
-      "nv" -> book.put(StandardMembers.NextVersion.name, version + 8)
-      "version" -> book.put(StandardMembers.TN, TupleNumber.copy(tn, version = Version.HEAD.number or 2L))
-      "negative" -> book.put(StandardMembers.TN, TupleNumber.copy(tn, version = -2L))
+    val row = original.rowData!!
+    val brokenRow = when (kind) {
+      "action" -> row.copy(tn = TupleNumber.copy(tn, version = version + 4))
+      "database" -> row.copy(tn = TupleNumber(tn.databaseNumber + 1, tn.catalogNumber, tn.collectionNumber, tn.featureNumber, tn.version))
+      "catalog" -> row.copy(tn = TupleNumber(tn.databaseNumber, tn.catalogNumber + 1, tn.collectionNumber, tn.featureNumber, tn.version))
+      "collection" -> row.copy(tn = TupleNumber.copy(tn, collectionNumber = tn.collectionNumber + 1))
+      "nv" -> row.copy(nextVersion = version + 8)
+      "version" -> row.copy(tn = TupleNumber.copy(tn, version = Version.HEAD.number or 2L))
+      "negative" -> row.copy(tn = TupleNumber.copy(tn, version = -2L))
+      else -> row
     }
-    val bad = NewTuple(Tuple(if (kind == "payload") byteArrayOf() else original.featureBytes, book),
+    val bad = NewTuple(original.copy(featureBytes = if (kind == "payload") byteArrayOf() else original.featureBytes, rowData = brokenRow),
       when (kind) {
         "predecessor" -> TupleNumber(tn.databaseNumber + 1, tn.catalogNumber, tn.collectionNumber, tn.featureNumber, seeds[1].tuple.version)
         "feature" -> seeds[0].tuple.tupleNumber
@@ -646,7 +647,7 @@ class PgDatabaseMutationCorrectnessTest {
       val values = ArrayList<String?>()
       values.add(input.previousTupleNumber?.toString())
       values.add(tuple.featureBytes.contentToString())
-      for (i in 0 until tuple.membersBook.namesLength()) {
+      for (i in 0 until tuple.membersBook.length) {
         values.add(tuple.membersBook.getNameAt(i))
         values.add(Platform.toJSON(tuple.membersBook[i]))
       }

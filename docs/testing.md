@@ -35,6 +35,7 @@ NAKSHA_TEST_MAINTENANCE_JOBS=false \
 | `CONCURRENCY` | `PgMaintenanceConcurrencyTest` |
 | `PERMISSIONS` | `PgMaintenancePermissionsTest` |
 | `PLV8` | `PgPlv8MaintenanceTest` |
+| `GLOBAL_BOOK` | `PgGlobalBookTest` |
 
 ### Cron integration
 
@@ -51,3 +52,9 @@ Run benchmarks separately from test and build jobs. Select the corresponding cla
 | `PgMutationPlanProfileTest` | Use the same two URL variables for a separate fresh database, and set `NAKSHA_TEST_MUTATION_PROFILE_DIR` to a private output directory. |
 
 For CPU profiling, `NAKSHA_TEST_CPU_PROFILE_DIR` enables JFR output in a private directory. Keep credentials, recordings, and captured database plans out of Git and shared logs. `NAKSHA_SUPPRESS_PERF_TEST=true` disables only tests explicitly marked with that switch.
+
+### JBON2 codec comparison and soak
+
+Prepare disjoint `train.jsonl` and `holdout.jsonl` files with one feature Object per line in a private local directory. Neither suite prints feature contents. `JbonLz4SampleTest` needs `NAKSHA_JBON_SAMPLE_DIR` and a disposable `NAKSHA_TEST_PSQL_DB_URL`; its separate temporary tables measure the stored PostgreSQL LZ4 baseline versus raw JBON2, book-backed JBON2, and GZIP-wrapped JBON2. Include some features large enough to trigger actual LZ4 compression under the target TOAST settings.
+
+`JbonCodecSoakTest` needs `NAKSHA_JBON_SAMPLE_DIR` and `NAKSHA_JBON_SOAK_SECONDS`. It runs a single worker without database writes, repeatedly exercises the holdout features, and reports aggregate timing and heap observations. Test a short duration first.

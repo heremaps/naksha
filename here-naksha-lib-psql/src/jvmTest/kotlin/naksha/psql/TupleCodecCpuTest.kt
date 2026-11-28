@@ -82,7 +82,7 @@ class TupleCodecCpuTest {
                   collection.intValue, layout, version, requestedAction = Action.CREATE).tuple.featureBytes.size
                 "TUPLE_DECODE" -> result += tuples[index].decodeFeature(null).id.length
                 "TUPLE_DECODE_COMPILED" -> result += compiledTuples[index].decodeFeature(null).id.length
-                else -> result += Tuple(tuples[index].featureBytes, tuples[index].membersBook).decodeFeature(null).id.length
+                 else -> result += tuples[index].copy().decodeFeature(null).id.length
               }
             }
             val allocated = JvmCpuProfile.allocatedBytes() - allocationStart

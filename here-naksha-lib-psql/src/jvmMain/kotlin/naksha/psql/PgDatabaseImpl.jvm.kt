@@ -122,27 +122,6 @@ actual open class PgDatabaseImpl internal actual constructor(storage: PgStorage,
       autoload = true
     )
     installModuleFromResource(
-      conn, "naksha_jbon",
-      "/naksha_jbon.mjs",
-      paths = arrayOf("./naksha_jbon.mjs"),
-      beautify = false,
-      autoload = true
-    )
-    installModuleFromResource(
-      conn, "naksha_geo",
-      "/naksha_geo.mjs",
-      paths = arrayOf("./naksha_geo.mjs"),
-      beautify = false,
-      autoload = true
-    )
-    installModuleFromResource(
-      conn, "naksha_model",
-      "/naksha_model.mjs",
-      paths = arrayOf("./naksha_model.mjs"),
-      beautify = false,
-      autoload = true
-    )
-    installModuleFromResource(
       conn, "naksha_psql",
       "/naksha_psql.mjs",
       paths = arrayOf("./naksha_psql.mjs"),

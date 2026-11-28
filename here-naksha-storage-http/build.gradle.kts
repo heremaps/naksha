@@ -9,7 +9,7 @@ kotlin {
     sourceSets {
         jvmMain {
             dependencies {
-                api(project(":here-naksha-lib-jbon"))
+                api(project(":here-naksha-lib-base"))
                 api(project(":here-naksha-lib-core"))
                 api(project(":here-naksha-common-http"))
                 implementation(project(":here-naksha-lib-circuit-breaker"))

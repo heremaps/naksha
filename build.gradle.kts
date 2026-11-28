@@ -93,21 +93,20 @@ data class JsModuleConfig(
 val jsModules = mapOf(
     Pair("here-naksha-lib-base", JsModuleConfig("naksha_base")),
     Pair("here-naksha-lib-auth", JsModuleConfig("naksha_auth")),
-    Pair("here-naksha-lib-geo", JsModuleConfig("naksha_geo")),
-    Pair("here-naksha-lib-jbon", JsModuleConfig("naksha_jbon")),
-    Pair("here-naksha-lib-model", JsModuleConfig("naksha_model")),
     Pair("here-naksha-lib-psql", JsModuleConfig("naksha_psql", _dependencies = arrayOf(
-        ":here-naksha-lib-base:jsNodeProductionLibraryDistribution",
-        ":here-naksha-lib-geo:jsNodeProductionLibraryDistribution",
-        ":here-naksha-lib-jbon:jsNodeProductionLibraryDistribution",
-        ":here-naksha-lib-model:jsNodeProductionLibraryDistribution"))),
+        ":here-naksha-lib-base:jsNodeProductionLibraryDistribution"))),
     Pair("here-naksha-lib-diff", JsModuleConfig("naksha_diff")),
 )
 
 val includeKnownFailingNodeTests = providers.gradleProperty("includeKnownFailingNodeTests").map(String::toBoolean).getOrElse(false)
 val nodeTestQuarantine = providers.fileContents(layout.projectDirectory.file("gradle/node-test-quarantine.txt")).asText.get()
     .lineSequence().map(String::trim).filter { it.isNotEmpty() && !it.startsWith('#') }
-    .groupBy({ it.substringBefore(' ') }, { it.substringAfter(' ') })
+    .groupBy({ line ->
+        when (val module = line.substringBefore(' ')) {
+            "here-naksha-lib-geo", "here-naksha-lib-jbon", "here-naksha-lib-model" -> "here-naksha-lib-base"
+            else -> module
+        }
+    }, { it.substringAfter(' ') })
 
 val allModules = mapOf(
     Pair("naksha", Pair(CleanAndTest.OFF, PublishModule.CONFIG_ONLY)),
@@ -120,11 +119,8 @@ val allModules = mapOf(
     Pair("here-naksha-lib-circuit-breaker", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
     Pair("here-naksha-lib-diff", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
     Pair("here-naksha-lib-ext-manager", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
-    Pair("here-naksha-lib-geo", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
     Pair("here-naksha-lib-handlers", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
     Pair("here-naksha-lib-hub", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
-    Pair("here-naksha-lib-jbon", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
-    Pair("here-naksha-lib-model", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
     Pair("here-naksha-lib-psql", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
     Pair("here-naksha-lib-view", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),
     Pair("here-naksha-storage-http", Pair(CleanAndTest.KOTLIN, PublishModule.YES)),

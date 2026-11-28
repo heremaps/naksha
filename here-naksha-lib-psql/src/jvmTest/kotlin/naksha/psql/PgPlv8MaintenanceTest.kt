@@ -1,6 +1,9 @@
 package naksha.psql
 
+import naksha.base.AnyObject
+import naksha.base.Platform
 import naksha.base.Version
+import naksha.jbon.JbEncoder2
 import naksha.model.Naksha
 import naksha.model.objects.Member
 import naksha.model.objects.MemberType
@@ -125,6 +128,17 @@ class PgPlv8MaintenanceTest {
             assertEquals(coldExpected.toString(), scalar(cold, "SELECT \"naksha~admin\".naksha_maintain()"))
             assertEquals(coldAfter, snapshot(cold), "Repeated installed-wrapper calls must be idempotent")
             assertEquals(coldSettings, sessionSettings(cold))
+            val feature = AnyObject().apply { setRaw("marker", "jb2-module-ok") }
+            val encoded = JbEncoder2().buildTupleFromMap(feature)
+            cold.prepareStatement("""SELECT "naksha~admin".naksha_feature(?) ->> 'marker'""").use { query ->
+              for (input in listOf(encoded, Platform.gzipDeflate(encoded))) {
+                query.setBytes(1, input)
+                query.executeQuery().use { rows ->
+                  assertTrue(rows.next())
+                  assertEquals("jb2-module-ok", rows.getString(1))
+                }
+              }
+            }
             println("PLV8 verification: installed wrapper metadata, trusted search_path, PUBLIC ACL, cold initialization and idempotency")
           } finally {
             cold.rollback()

@@ -1,5 +1,7 @@
 package naksha.psql
 
+import naksha.jbon.MemberMap
+
 import naksha.base.*
 import naksha.base.fn.Fn1
 import naksha.model.*
@@ -123,11 +125,16 @@ open class PgCollection @JvmOverloads constructor(
 
   /** Private declaration content is compiled once for this descriptor, never cached by textual collection ID. @since 3.0 */
   val memberLayout: CompiledMemberLayout = CompiledMemberLayout(naksha.validatedMembers)
+  internal val memberMap = MemberMap(tuple.tupleNumber.databaseNumber, catalogId.intValue, id.intValue, memberLayout)
+  internal val defaultGlobalBookId: String? = naksha.defaultGlobalBookId
 
   /** Encode through the immutable collection layout while retaining session processing and feature preparation. @since 3.0 */
   fun encodeFeature(feature: naksha.model.objects.NakshaFeature, session: IWriteSession, action: Action? = null, atomic: Boolean? = null): NewTuple =
     Tuple.encodeWithLayout(feature, tuple.tupleNumber.databaseNumber, catalogId.intValue,
       id.intValue, memberLayout, session.version.number, session,
+      globalBook = defaultGlobalBookId?.let { bookId ->
+        session.getGlobalBook(Id(bookId)) ?: throw illegalState("Missing default global book: $bookId")
+      },
       requestedAction = action, atomic = atomic)
 
   /**
@@ -146,6 +153,12 @@ open class PgCollection @JvmOverloads constructor(
       if (slot >= 0) mapping[slot] = i
     }
   }
+  private val customBookToColumn: IntArray = IntArray(memberLayout.customBookLayout.size) { -1 }.also { mapping ->
+    for (i in bookToColumn.indices) {
+      val slot = memberLayout.customSlots.customIndex(i)
+      if (slot >= 0) mapping[slot] = bookToColumn[i]
+    }
+  }
 
   internal val featureBytesColumnIndex: Int = columns.indexOfFirst { it.name == FeatureBytes.name }
 
@@ -154,6 +167,8 @@ open class PgCollection @JvmOverloads constructor(
 
   /** Resolve physical columns without confusing their positions with canonical book slots. The tuple-number slot has no single physical column. @since 3.0 */
   fun columnForBookSlot(slot: Int): Int = bookToColumn.getOrNull(slot) ?: -1
+
+  internal fun columnForCustomBookSlot(slot: Int): Int = customBookToColumn.getOrNull(slot) ?: -1
 
   /**
    * The indices of the HISTORY table.

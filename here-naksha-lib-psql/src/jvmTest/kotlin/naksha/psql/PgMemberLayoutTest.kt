@@ -43,7 +43,7 @@ class PgMemberLayoutTest {
     val rows = PgRows().withCollection(col).apply { size = 1; setRow(0, tuple) }
     val restored = assertNotNull(rows.getTuple(0))
     val restoredBook = assertIs<MemberValuesBook>(restored.membersBook)
-    assertSame(col.memberLayout.bookLayout, restoredBook.layout)
+    assertSame(col.memberLayout.customBookLayout, restoredBook.layout)
     assertEquals(tuple.tupleNumber, restored.tupleNumber)
     assertEquals(123, restored.membersBook["value"])
     assertEquals("feature_text", restored.id.text)
@@ -68,7 +68,7 @@ class PgMemberLayoutTest {
     val feature = NakshaFeature("hashed_identity")
     val tuple = Tuple.encodeWithLayout(feature, col.tuple.tupleNumber.databaseNumber, col.catalogId.intValue,
       col.id.intValue, col.memberLayout, 100L, requestedAction = Action.DELETE).tuple
-    val empty = Tuple(byteArrayOf(), tuple.membersBook)
+    val empty = tuple.copy(featureBytes = byteArrayOf())
     val rows = PgRows().withCollection(col).apply { size = 1; setRow(0, empty) }
     val restored = assertNotNull(rows.getTuple(0, "hashed_identity"))
     assertEquals("hashed_identity", restored.id.text)

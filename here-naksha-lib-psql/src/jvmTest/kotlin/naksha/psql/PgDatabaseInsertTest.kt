@@ -160,16 +160,14 @@ class PgDatabaseInsertTest {
   private fun rejectsWholeBatch(database: PgDatabase, conn: PgConnection, collection: PgCollection, version: Long) {
     val valid = encode(collection, "first-valid", version)
     val invalid = encode(collection, "invalid", version)
-    val nonHeadBook = HeapBook.copyOf(invalid.tuple.membersBook).apply {
-      put(StandardMembers.NextVersion.name, version + 8L)
-    }
+    val nonHead = invalid.tuple.copy(rowData = invalid.tuple.rowData!!.copy(nextVersion = version + 8L))
     val cases = listOf(
       NewTuple(invalid.tuple, invalid.tuple.tupleNumber),
       encode(collection, "wrong-database", version, databaseNumber = database.id.number + 1L),
       encode(collection, "wrong-catalog", version, catalogNumber = Id("another_catalog").intValue),
       encode(collection, "wrong-collection", version, collectionNumber = Id("another_collection").intValue),
       encode(collection, "delete-action", version, action = Action.DELETE),
-      NewTuple(Tuple(invalid.tuple.featureBytes.copyOf(), nonHeadBook))
+      NewTuple(nonHead)
     )
     for (bad in cases) {
       val inputs = listOf(valid, bad)
@@ -260,7 +258,7 @@ class PgDatabaseInsertTest {
     assertEquals(nextVersion, actual.nextVersion)
     assertContentEquals(expected.featureBytes, actual.featureBytes)
     val book = expected.membersBook
-    for (i in 0 until book.namesLength()) {
+    for (i in 0 until book.length) {
       val name = assertNotNull(book.getNameAt(i))
       if (name == StandardMembers.NextVersion.name || name == StandardMembers.Id.name) continue
       assertEquals(Platform.toJSON(book[name]), Platform.toJSON(actual.membersBook[name]), name)
@@ -281,7 +279,7 @@ class PgDatabaseInsertTest {
     val book = input.tuple.membersBook
     val values = ArrayList<String?>()
     values.add(input.previousTupleNumber?.toString())
-    for (i in 0 until book.namesLength()) {
+    for (i in 0 until book.length) {
       values.add(book.getNameAt(i))
       values.add(Platform.toJSON(book[i]))
     }

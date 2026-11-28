@@ -12,9 +12,14 @@ import naksha.base.NakshaError.NakshaErrorCompanion.ILLEGAL_STATE
 import naksha.base.Platform.PlatformCompanion.FAL
 import naksha.base.Platform.PlatformCompanion.fal
 import naksha.base.fn.Fn1
+import naksha.jbon.BookType
+import naksha.jbon.IBook
+import naksha.jbon.JbBook
+import naksha.jbon.MemberMap
 import naksha.model.Naksha.NakshaCompanion.ADMIN_CATALOG_ID
 import naksha.model.objects.NakshaCollection
 import naksha.model.objects.NakshaCatalog
+import naksha.model.objects.NakshaBook
 import naksha.model.objects.XyzMembers
 import naksha.model.objects.XyzProcessors
 import naksha.model.request.*
@@ -143,6 +148,8 @@ open class PgSession(
         get() = _conn.get()
     /** The mutable connection lock to be acquired before using the mutable connection. We only allow single threaded use of single connection. */
     private val _connLock = Platform.newLock()
+    private val pendingGlobalBooks = AtomicMap<Long, JbBook>()
+    private val pendingCollectionPublications = HashMap<Pair<Int, Int>, PgCollection>()
 
     /**
      * Executes some code using either a shared connection or a new temporary read-only connection.
@@ -403,6 +410,8 @@ open class PgSession(
         _connLock.acquire().use {
             executionCount = 0
             mutatedFeatures.clear()
+            pendingGlobalBooks.clear()
+            pendingCollectionPublications.clear()
             tx = null
             val conn = _conn.get()
             if (conn != null) try {
@@ -435,6 +444,8 @@ open class PgSession(
                     writer.execute(writeRequest.writes)
                 }
                 conn.commit()
+                for (book in pendingGlobalBooks.values) storage.database.publishGlobalBook(book)
+                for (collection in pendingCollectionPublications.values) storage.database.cachePgCollection(collection)
             } catch (t: Throwable) {
                 throw generalException("Failed to commit transaction", cause = t)
             } finally {
@@ -616,7 +627,7 @@ JOIN lookup ON (lookup.$FN, lookup.$VERSION) = (t.$FN, t.$VERSION)"""
         // strong reference as a workaround.
         val byTupleNumber = HashMap<TupleNumber, Tuple>(rows.size)
         for (i in 0 until rows.size) {
-            val tuple = rows[i] ?: continue
+            val tuple = attachGlobalBook(rows[i] ?: continue, conn)
             Naksha.cache.store(tuple)
             byTupleNumber[tuple.tupleNumber] = tuple
         }
@@ -635,6 +646,71 @@ JOIN lookup ON (lookup.$FN, lookup.$VERSION) = (t.$FN, t.$VERSION)"""
 
     override fun getCatalogById(catalogId: String, allowTombstone: Boolean): NakshaCatalog?
         = getCatalogByNumber(Id.numberToInt(Id.textToNumber(catalogId)), allowTombstone)
+
+    private fun bookOnConnection(conn: PgConnection, number: Long): JbBook? =
+        pendingGlobalBooks[number] ?: storage.database.readGlobalBook(conn, number)
+
+    /** Keep this descriptor session-local until commit, then replace any stale shared default. @since 3.0 */
+    internal fun stageCollectionPublication(collection: PgCollection) {
+        pendingCollectionPublications[collection.catalogId.intValue to collection.id.intValue] = collection
+        cachePgCollection(collection)
+    }
+
+    internal fun attachGlobalBook(tuple: Tuple, conn: PgConnection): Tuple {
+        if (tuple.globalBook != null) return tuple
+        val number = tuple.globalBookTn?.featureNumber ?: return tuple
+        val book = bookOnConnection(conn, number) ?: throw illegalState("Stored feature references missing global book $number")
+        return tuple.copy(globalBook = book)
+    }
+
+    override fun getGlobalBook(id: Id): IBook? {
+        assertOpen()
+        val number = id.number
+        val database = storage.database
+        val book = pendingGlobalBooks[number] ?: database.cachedGlobalBook(number)
+            ?: useConn(readOnly = true) { bookOnConnection(it, number) }
+            ?: return null
+        if (number < 0 && book.id != id.text) throw illegalArg("Global book ID does not match stored text: ${id.text}")
+        return book
+    }
+
+    override fun getDefaultBookOf(catalogNumber: Int, collectionNumber: Int): IBook? {
+        assertOpen()
+        return useConn(readOnly = true) { conn ->
+            val id = getPgCollection(catalogNumber, collectionNumber, conn)?.defaultGlobalBookId ?: return@useConn null
+            val parsed = Id(id)
+            val book = bookOnConnection(conn, parsed.number) ?: throw illegalState("Missing default global book: $id")
+            if (parsed.number < 0 && book.id != id) throw illegalState("Default global book ID does not match stored text: $id")
+            book
+        }
+    }
+
+    override fun getMemberMap(catalogNumber: Int, collectionNumber: Int): MemberMap? {
+        assertOpen()
+        return useConn(readOnly = true) { getPgCollection(catalogNumber, collectionNumber, it)?.memberMap }
+    }
+
+    override fun storeGlobalBook(book: NakshaBook): IBook {
+        assertOpen()
+        assertMutable()
+        if (book.bookType != BookType.GLOBAL_BOOK) throw illegalArg("Only global books can be persisted")
+        val database = storage.database
+        val snapshot = book.snapshot(database.id)
+        val number = snapshot.featureNumber ?: throw illegalArg("Global book requires an identity")
+        val target = database.pgAdminBooks
+        val newTuple = Tuple.encodeObject(snapshot.decodeNakshaBook(), target.naksha, NakshaBook.GLOBAL_STORAGE_VERSION, action = Action.CREATE)
+        return useConnNonNull(readOnly = false) { conn ->
+            if (pendingGlobalBooks[number] != null || database.cachedGlobalBook(number) != null) {
+                throw conflict("Global book is immutable and already exists: ${book.id}")
+            }
+            conn.tryBatch {
+                database.rows_insert(conn, target.catalogId, target.id, listOf(newTuple), false, target.columns)
+                true
+            }
+            pendingGlobalBooks[number] = snapshot
+            snapshot
+        }
+    }
 
     override fun getCatalogByNumber(catalogNumber: Int, allowTombstone: Boolean): NakshaCatalog? {
         return useConn(readOnly = true) { conn ->
