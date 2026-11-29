@@ -25,6 +25,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @EnabledIfEnvironmentVariable(named = "NAKSHA_TEST_RETAIN_DB_URL", matches = ".+")
@@ -62,11 +63,20 @@ class PgRetainWriteTest {
     }
     val ids = (140 downTo 1).map { "retain-$it" }
     val states = storage.newSession(options, false).use { writer ->
+      val processed = ArrayList<String>()
+      val owner = Thread.currentThread()
+      writer.processors.addProcessor("always_value") { session, _, feature, _, value ->
+        assertSame(owner, Thread.currentThread(), "member processor must execute on the owning session thread")
+        assertSame(writer, session)
+        processed.add(assertIs<String>(feature.getRaw("id")))
+        value
+      }
       val batch = WriteRequest()
       for ((i, id) in ids.withIndex()) batch.add(Write().createFeature(collection, feature(id, i % 2 == 0)))
       val created = assertIs<SuccessResponse>(writer.executeWrite(batch)).featureTupleList
       writer.commit()
       assertEquals(ids, created.map { assertNotNull(it?.tuple).id.text })
+      assertEquals(ids, processed)
 
       val updatedRequest = WriteRequest()
       for ((i, id) in ids.withIndex()) updatedRequest.add(Write().updateFeature(collection, feature(id, i % 2 == 0), false))

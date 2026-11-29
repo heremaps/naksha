@@ -5,6 +5,10 @@ import naksha.base.AnyObject
 import naksha.base.Id
 import naksha.base.ListProxy
 import naksha.base.MapProxy
+import naksha.base.PlatformList
+import naksha.base.PlatformListApi.PlatformListApiCompanion.array_get_length
+import naksha.base.PlatformMap
+import naksha.base.PlatformMapApi.PlatformMapApiCompanion.map_size
 import naksha.base.TupleNumber
 import naksha.base.Platform.PlatformCompanion.UNDEFINED
 import naksha.base.illegalArg
@@ -56,14 +60,14 @@ class JbBook(
       } else if (JbValueMatch.isStructured(value)) {
         val hash = JbValueMatch.fingerprint(value) ?: continue
         structuredSlots.getOrPut(hash) { ArrayList() }.add(i)
-        when (value) {
-          is MapProxy<*, *> -> {
-            objectWidths = objectWidths or (1 shl value.size)
+        when (val raw = jbRawValue(value)) {
+          is PlatformMap -> {
+            objectWidths = objectWidths or (1 shl map_size(raw))
             val signature = JbValueMatch.keySignature(value)
             if (signature == null) objectKeySignaturesComplete = false
             else objectKeySignatures.add(signature)
           }
-          is ListProxy<*> -> arrayWidths = arrayWidths or (1 shl value.size)
+          is PlatformList -> arrayWidths = arrayWidths or (1 shl array_get_length(raw))
         }
       }
     }
@@ -71,19 +75,23 @@ class JbBook(
 
   override val length: Int get() = values.size
   override fun get(index: Int): Any? = copyValue(values.getOrNull(index), 0)
+  internal fun valueForEncoding(index: Int): Any? = values[index]
   override fun getStringAt(index: Int): String? = values.getOrNull(index) as? String
   override fun indexOfValue(value: Any?): Int {
     if (value is String) return stringSlots[value] ?: -1
-    if (!hasStructuredSlots || !JbValueMatch.isStructured(value) || !canMatchWidth(value)) return -1
-    if (objectKeySignaturesComplete && value is AnyObject && value::class == AnyObject::class) {
-      val signature = JbValueMatch.keySignature(value)
+    if (value is ByteArray) return -1
+    if (!hasStructuredSlots) return -1
+    val raw = jbRawValue(value)
+    if (!canMatchWidth(raw)) return -1
+    if (objectKeySignaturesComplete && raw is PlatformMap) {
+      val signature = JbValueMatch.keySignature(raw)
       if (signature != null && signature !in objectKeySignatures) return -1
     }
-    val hash = JbValueMatch.fingerprint(value) ?: return -1
+    val hash = JbValueMatch.fingerprint(raw) ?: return -1
     val slots = structuredSlots[hash] ?: return -1
     for (i in 0 until minOf(slots.size, 16)) {
       val slot = slots[i]
-      if (JbValueMatch.equal(values[slot], value)) return slot
+      if (JbValueMatch.equal(values[slot], raw)) return slot
     }
     return -1
   }
@@ -92,15 +100,15 @@ class JbBook(
     val mask: Int
     val width: Int
     when (value) {
-      is MapProxy<*, *> -> {
+      is PlatformMap -> {
         mask = objectWidths
         if (mask == 0) return false
-        width = value.size
+        width = map_size(value)
       }
-      is ListProxy<*> -> {
+      is PlatformList -> {
         mask = arrayWidths
         if (mask == 0) return false
-        width = value.size
+        width = array_get_length(value)
       }
       else -> return false
     }

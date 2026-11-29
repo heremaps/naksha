@@ -2,6 +2,7 @@ package naksha.jbon
 
 import naksha.base.Platform.PlatformCompanion.UNDEFINED
 import naksha.base.PlatformListApi.PlatformListApiCompanion.array_get
+import naksha.base.PlatformListApi.PlatformListApiCompanion.array_get_length
 import naksha.base.PlatformMapApi.PlatformMapApiCompanion.map_iterator
 
 import naksha.base.*
@@ -10,7 +11,6 @@ import naksha.geo.GeoUtil
 import naksha.geo.SpGeometry
 import naksha.model.Tuple
 import naksha.model.objects.MemberRetain
-import naksha.model.objects.NakshaFeature
 import kotlin.js.*
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmOverloads
@@ -819,24 +819,19 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
      * @param map The map to write.
      * @return The offset of the value written.
      */
-    fun encodeObject(map: MapProxy<String, *>): Int {
+    fun encodeObject(map: MapProxy<String, *>): Int = encodeRawObject(map.platformObject(), JB2_STRUCT_OBJECT)
+
+    private fun encodeRawObject(map: PlatformMap, type: Int): Int {
         val start = startObject()
-        val type = map::class
-        if (type == AnyObject::class || type == NakshaFeature::class) {
-            // These concrete proxies expose exactly the underlying entries in iteration order.
-            // Keep the public entries path for subclasses, which may override what is visible.
-            val entries = map_iterator(map.platformObject())
-            while (true) {
-                val next = entries.next()
-                if (next.done) break
-                val pair = next.value
-                val key = requireNotNull(map.toKey(array_get(pair, 0))) { "Object key can't be null" }
-                encodeObjectEntry(key, map.toValue(key, array_get(pair, 1)))
-            }
-        } else {
-            for (entry in map) encodeObjectEntry(entry.key, entry.value)
+        val entries = map_iterator(map)
+        while (true) {
+            val next = entries.next()
+            if (next.done) break
+            val pair = next.value
+            val key = array_get(pair, 0) as? String ?: throw illegalArg("JBON2 object keys must be strings")
+            encodeObjectEntry(key, array_get(pair, 1))
         }
-        endObject(start)
+        endStruct(type, start)
         return start
     }
 
@@ -873,19 +868,22 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
     }
 
     /** Write an array (list proxy) recursively. */
-    fun encodeList(array: ListProxy<*>): Int {
+    fun encodeList(array: ListProxy<*>): Int = encodeRawList(array.platformObject(), JB2_STRUCT_ARRAY)
+
+    private fun encodeRawList(array: PlatformList, type: Int): Int {
         val start = startArray()
+        val size = array_get_length(array)
         var i = 0
-        while (i < array.size) {
+        while (i < size) {
             pushPath(i)
             try {
-                encodeValue(array[i])
+                encodeValue(array_get(array, i))
             } finally {
                 popPath()
             }
             i++
         }
-        endArray(start)
+        endStruct(type, start)
         return start
     }
 
@@ -893,42 +891,13 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
      * Write a TagList recursively. A TagList is a list of unique primitive values where order
      * is significant, but must not have duplicates, null or undefined.
      */
-    fun encodeTagList(list: ListProxy<*>): Int {
-        val start = startStruct()
-        var i = 0
-        while (i < list.size) {
-            pushPath(i)
-            try {
-                encodeValue(list[i])
-            } finally {
-                popPath()
-            }
-            i++
-        }
-        endStruct(JB2_STRUCT_TAG_LIST, start)
-        return start
-    }
+    fun encodeTagList(list: ListProxy<*>): Int = encodeRawList(list.platformObject(), JB2_STRUCT_TAG_LIST)
 
     /**
      * Write a TagMap recursively. A TagMap is a string-keyed map with primitive values.
      * Uses dictionary compression for keys when a global book is provided.
      */
-    fun encodeTagMap(map: MapProxy<String, *>): Int {
-        val start = startStruct()
-        for (entry in map) {
-            val key = entry.key
-            val value = entry.value
-            writeKey(key)
-            pushPath(key)
-            try {
-                encodeValue(value)
-            } finally {
-                popPath()
-            }
-        }
-        endStruct(JB2_STRUCT_TAG_MAP, start)
-        return start
-    }
+    fun encodeTagMap(map: MapProxy<String, *>): Int = encodeRawObject(map.platformObject(), JB2_STRUCT_TAG_MAP)
 
     /**
      * Write a [JB2_STRUCT_TWKB] structure from raw TWKB bytes.
@@ -983,8 +952,10 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
      * @param value The value to write.
      * @return The offset of the value written.
      */
+    fun encodeValue(value: Any?): Int = encodeRawValue(value)
+
     @Suppress("UNCHECKED_CAST")
-    fun encodeValue(value: Any?): Int {
+    private fun encodeRawValue(input: Any?): Int {
         val start = end
         val references = memberReferences
         if (references != null && referenceNode >= 0) {
@@ -997,12 +968,13 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
                 }
             }
         }
+        val value = jbRawValue(input)
         if (value === UNDEFINED) return encodeUndefined()
         val book = global
         if (enableStructuredReferences && !literalBookEncoding && book != null && (book !is JbBook || book.hasStructuredSlots) &&
-            JbValueMatch.isStructured(value) &&
+            value !is ByteArray && (value is PlatformMap || value is PlatformList) &&
             references?.hasDescendants(referenceNode) != true) {
-            val index = book.indexOfValue(value)
+            val index = book.indexOfValue(if (book is JbBook) value else input)
             if (index >= 0) return encodeRef(index, JB2_REF_BOOK_GLOBAL)
         }
         when (value) {
@@ -1025,8 +997,10 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
                 value.version
             )
             is ByteArray -> if (value.isNotEmpty()) encodeByteArray(value) else encodeNull()
-            is MapProxy<*, *> -> if (value is ITagMap) encodeTagMap(value as MapProxy<String, *>) else encodeObject(value as MapProxy<String, *>)
-            is ListProxy<*>   -> if (value is ITagList) encodeTagList(value) else encodeList(value)
+            is MapProxy<*, *> -> encodeTagMap(value as MapProxy<String, *>)
+            is ListProxy<*> -> encodeTagList(value)
+            is PlatformMap -> encodeRawObject(value, JB2_STRUCT_OBJECT)
+            is PlatformList -> encodeRawList(value, JB2_STRUCT_ARRAY)
             is Array<*> -> encodeArray(value as Array<Any?>)
             else -> throw IllegalArgumentException("Could not encode value for type: ${value::class}")
         }
@@ -1052,7 +1026,7 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
                 endArray(names)
             } else encodeNull()
             val values = startArray()
-            for (i in 0 until book.length) encodeValue(book[i])
+            for (i in 0 until book.length) encodeValue(book.valueForEncoding(i))
             endArray(values)
             endStruct(JB2_STRUCT_BOOK, start)
         } finally {

@@ -919,6 +919,20 @@ return {
         actual fun yield() {
         }
 
+        actual var maxParallelWorkers: Int
+            get() = 1
+            set(value) {
+                if (value < 1) throw illegalArg("At least one parallel participant is required")
+            }
+
+        actual fun <A, Z> runParallelAdaptive(
+            a: Array<A>, o: Array<Z?>, sampleCount: Int, targetChunkNs: Long,
+            prepareWorkers: Fn1<Array<Fn1<Z?, A>>?, Int>?, process: Fn1<Z?, A>,
+        ): Array<Z?> {
+            if (sampleCount <= 0 || targetChunkNs <= 0) throw illegalArg("Sample count and target chunk duration must be positive")
+            return runParallel(a, o, process)
+        }
+
         actual fun <A, Z> runParallel(a: Array<A>, o: Array<Z?>, process: Fn1<Z?, A>): Array<Z?> {
             val COUNT = a.size
             val result = if (o.size < COUNT) o.copyOf(COUNT) else {

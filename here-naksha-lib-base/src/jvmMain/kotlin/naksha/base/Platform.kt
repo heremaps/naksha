@@ -25,10 +25,8 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.security.MessageDigest
 import java.text.Normalizer
-import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
-import java.util.concurrent.ForkJoinPool
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.round
@@ -964,21 +962,19 @@ actual class Platform {
             Thread.yield()
         }
 
-        actual fun <A, Z> runParallel(a: Array<A>, o: Array<Z?>, process: Fn1<Z?, A>): Array<Z?> {
-            val COUNT = a.size
-            val result = if (o.size < COUNT) o.copyOf(COUNT) else {
-                o.fill(null)
-                o
+        @Volatile
+        actual var maxParallelWorkers: Int = minOf(3, Runtime.getRuntime().availableProcessors())
+            set(value) {
+                if (value < 1) throw illegalArg("At least one parallel participant is required")
+                field = value
             }
 
-            // Start processes.
-            val futures = Array(COUNT) { i ->
-                val input = a[i]
-                CompletableFuture.supplyAsync { process.call(input) }
-            }
-            // All work is already submitted. Wait once per input slot, including legitimate null results.
-            for (i in futures.indices) result[i] = futures[i].get()
-            return result
-        }
+        actual fun <A, Z> runParallelAdaptive(
+            a: Array<A>, o: Array<Z?>, sampleCount: Int, targetChunkNs: Long,
+            prepareWorkers: Fn1<Array<Fn1<Z?, A>>?, Int>?, process: Fn1<Z?, A>,
+        ): Array<Z?> = JvmParallelWork.runAdaptive(a, o, sampleCount, targetChunkNs, maxParallelWorkers, prepareWorkers, process)
+
+        actual fun <A, Z> runParallel(a: Array<A>, o: Array<Z?>, process: Fn1<Z?, A>): Array<Z?> =
+            JvmParallelWork.runAll(a, o, process)
     }
 }
