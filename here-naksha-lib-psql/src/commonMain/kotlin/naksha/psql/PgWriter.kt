@@ -401,8 +401,8 @@ open class PgWriter internal constructor(
    * @since 3.0
    */
   private fun prepareWrite(conn: PgConnection, pgWrites: ArrayList<PgWrite>) {
-    val parallel = PgTupleEncoder.supported && session.options.parallel && pgWrites.size >= 128 &&
-      session.processors.isEmpty() && pgWrites.all { write ->
+    val parallel = PgTupleEncoder.supported && session.options.parallel && pgWrites.size > PG_TUPLE_ENCODING_SAMPLE_COUNT &&
+      pgWrites.all { write ->
         val op = write.op
         write.isFeatureModification && (op == WriteOp.CREATE || op == WriteOp.UPDATE || op == WriteOp.UPSERT) &&
           write.original.feature?.let { it::class == NakshaFeature::class } == true

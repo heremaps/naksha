@@ -45,6 +45,7 @@ data class SessionOptions @JvmOverloads constructor(
      * Allow optimiser to execute requests in parallel, as long as it can provide similar guarantees that a single, not parallel session, would grant.
      *
      * Often this is not possible for writing, but for reading, where failures can be bypassed by simply repeating the operation or falling back to a single connection. Note that parallelization may use many connections for a single query, this can be a problem in some situations, where the storage only supports a limited number of total connections, and many clients want to read parallel. In these cases the feature can be disabled. Beware that this option is ignored when a parallel execution is forced via [ISession.executeParallel].
+     * When this is enabled for writes, the caller must not share mutable backing maps or lists across different input features or mutate the inputs while the request is executing. Use serial writes for shared feature graphs.
      * @since 3.0
      */
     @JvmField

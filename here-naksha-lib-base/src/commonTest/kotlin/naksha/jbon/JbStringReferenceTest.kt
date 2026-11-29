@@ -2,10 +2,15 @@ package naksha.jbon
 
 import naksha.base.AnyObject
 import naksha.base.NakshaException
+import naksha.base.Platform
+import naksha.base.PlatformListApi.PlatformListApiCompanion.array_set
+import naksha.base.PlatformMapApi.PlatformMapApiCompanion.map_set
+import naksha.base.Symbols
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class JbStringReferenceTest {
@@ -127,7 +132,7 @@ class JbStringReferenceTest {
   }
 
   @Test
-  fun objectEncodingKeepsOrderAndHonorsCustomEntries() {
+  fun objectEncodingUsesBackingEntriesInTheirOriginalOrder() {
     val visible = AnyObject().apply {
       setRaw("second", "recorded first")
       setRaw("first", null)
@@ -138,11 +143,32 @@ class JbStringReferenceTest {
       override val entries get() = visible.entries
     }.apply { setRaw("hidden", true) }
     val encoder = JbEncoder()
-    val fast = encoder.buildTupleFromMap(visible)
-    val fallback = encoder.buildTupleFromMap(custom)
-    assertContentEquals(fallback, fast)
-    val decoded = JbDecoder().mapBytes(fallback).toAnyObject()
+    val decoded = JbDecoder().mapBytes(encoder.buildTupleFromMap(visible)).toAnyObject()
     assertEquals(listOf("second", "first", "data", "child"), decoded.keys.toList())
-    assertEquals(null, decoded.getRaw("hidden"))
+    val backing = JbDecoder().mapBytes(encoder.buildTupleFromMap(custom)).toAnyObject()
+    assertEquals(listOf("hidden"), backing.keys.toList())
+    assertEquals(true, backing.getRaw("hidden"))
+  }
+
+  @Test
+  fun encodingAndMatchingRawContainersDoesNotBindProxies() {
+    val rawObject = Platform.newMap()
+    val rawList = Platform.newList()
+    map_set(rawObject, "text", "a longer value for a global structured entry")
+    array_set(rawList, 0, rawObject)
+    val root = AnyObject().apply { setRaw("list", rawList) }
+    val bookValue = AnyObject().apply { setRaw("text", "a longer value for a global structured entry") }
+    val book = JbBook(BookType.GLOBAL_BOOK, arrayOf(bookValue))
+    val symbol = Platform.DEFAULT_SYMBOL
+    assertFalse(Symbols.has(rawObject, symbol))
+    assertFalse(Symbols.has(rawList, symbol))
+    val literal = JbEncoder().buildTupleFromMap(root)
+    val referenced = JbEncoder(book).buildTupleFromMap(root)
+    assertTrue(referenced.size < literal.size)
+    assertFalse(Symbols.has(rawObject, symbol))
+    assertFalse(Symbols.has(rawList, symbol))
+    val decodedLiteral = JbDecoder().mapBytes(literal).toAnyObject()
+    val decodedRef = JbDecoder(book).mapBytes(referenced).toAnyObject()
+    assertEquals(Platform.toJSON(decodedLiteral), Platform.toJSON(decodedRef))
   }
 }
