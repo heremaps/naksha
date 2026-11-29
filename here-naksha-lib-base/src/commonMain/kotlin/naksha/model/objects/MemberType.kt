@@ -267,10 +267,11 @@ class MemberType : JsEnum() {
      */
     @JvmOverloads
     fun convert(value: Any?, normalize: Boolean = true): Any? = when (this) {
+        BOOLEAN -> value as? Boolean
         INT8 -> if (value is Number) value.toByte() else null
         INT16 -> if (value is Number) value.toShort() else null
         INT32 -> if (value is Number) value.toInt() else null
-        INT64 -> if (value is Number) value.toLong() else null
+        INT64 -> if (value is Long) value else if (value is Number) value.toLong() else null
         FLOAT32 -> if (value is Number) value.toFloat() else null
         FLOAT64 -> if (value is Number) value.toDouble() else null
         STRING -> value as? String ?: if (value is Char || value is CharSequence) value.toString() else null

@@ -138,6 +138,15 @@ class PgRetainWriteTest {
           assertEquals(16_384, rows.getInt(3))
           assertEquals(16_384, rows.getInt(4))
         }
+        sql.executeQuery("""
+          SELECT decoded#>>'{properties,on_value}', decoded#>>'{properties,always_value}', decoded#>>'{properties,off_value}'
+          FROM (SELECT "naksha~admin".naksha_feature(t) AS decoded FROM $schema.$table AS t WHERE id = 'retain-139' ORDER BY nv DESC LIMIT 1) AS selected
+        """.trimIndent()).use { rows ->
+          assertTrue(rows.next())
+          assertEquals("not an integer", rows.getString(1))
+          assertEquals("not an integer", rows.getString(2))
+          assertNull(rows.getString(3))
+        }
       }
     }
   }

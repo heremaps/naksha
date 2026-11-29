@@ -59,6 +59,16 @@ For CPU profiling, `NAKSHA_TEST_CPU_PROFILE_DIR` enables JFR output in a private
 
 Benchmarks and soak tests using externally supplied JBON fixtures are marked `@JbonBucketFixtures`. Set `NAKSHA_JBON_BUCKET_TESTS=true` in addition to the per-suite variables below. These tests read local files; they do not download data or read S3 credentials. Synthetic codec, retention, and parallelism regressions do not use this flag.
 
+For ad hoc inspection on a database with admin SQL version `3.0.0-beta.56` or later, pass a typed collection row, not just its `feature` column:
+
+```sql
+SELECT "naksha~admin".naksha_feature(t.*)
+FROM my_catalog.my_collection AS t
+LIMIT 10;
+```
+
+`naksha_feature(t)` is equivalent. The helper uses the row's collection layout and stored `gbfn` and returns `jsonb`, including column-backed fields and GeoJSON geometry. It runs with the caller's permissions, so the caller also needs access to the relevant collection metadata and any referenced book. It does read lookups per row and is not intended for bulk scans. Large integers are exact PostgreSQL JSON numbers on PLV8 with lossless JSON number support (verified with PLV8 3.2.5); JavaScript clients that parse the output using ordinary `JSON.parse` can still round them. `PgGlobalBookTest` covers the installed whole-row helper.
+
 New PostgreSQL feature columns use `STORAGE EXTERNAL` (out-of-line storage is allowed, but PostgreSQL does not compress the payload). For other binary members, set `Member.storageCompression` to `true` for PostgreSQL `EXTENDED` or `false` for `EXTERNAL`; omit it to keep the member type's existing default. These settings are part of the create-only collection layout. Write sessions default to client GZIP level 9 from 128 bytes, with raw fallback when GZIP would not save space; `SessionOptions.withJbonGzipPolicy(...)` can select an alternate cutoff and level.
 
 `PgRetainWriteTest` exercises all three retain modes on matching and mismatched values, checks optional binary storage and verified write ordering/rollback for large requests. Use `NAKSHA_TEST_RETAIN_DB_URL` and `NAKSHA_TEST_PSQL_DB_URL` pointing to the same fresh, disposable PostgreSQL database. The owning session performs preparation, member processors and all SQL. The JVM writer passes windows of up to 512 prepared payloads to `Platform.runParallelAdaptive`. It encodes eight samples exactly once, then estimates balanced 25 ms chunks from their median duration. When only one chunk is needed, the caller finishes serially. `Platform.maxParallelWorkers` caps the adaptive participants including the caller, and background workers share a process-wide budget. The caller must not share mutable backing maps/lists between features or mutate the inputs during a parallel write; use `SessionOptions.parallel=false` for shared graphs. There is no preflight alias scan. JBON2 walks raw backing entries, not overridden proxy views. Metadata writes, unknown book types and JS stay serial. The separate `runParallel` method submits one task per entry on JVM. JDK 27+ selects virtual workers; JS runs both methods sequentially.

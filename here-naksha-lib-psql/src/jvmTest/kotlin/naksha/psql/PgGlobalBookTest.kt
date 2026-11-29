@@ -4,15 +4,21 @@ import java.sql.DriverManager
 import naksha.base.AnyObject
 import naksha.base.Id
 import naksha.base.NakshaException
+import naksha.geo.SpPoint
 import naksha.jbon.JbDecoder
 import naksha.jbon.JbGzipPolicy
 import naksha.model.Naksha
+import naksha.model.TagMap
 import naksha.model.objects.IndexList
+import naksha.model.objects.Member
 import naksha.model.objects.MemberList
+import naksha.model.objects.MemberRetain
+import naksha.model.objects.MemberType
 import naksha.model.objects.NakshaBook
 import naksha.model.objects.NakshaCatalog
 import naksha.model.objects.NakshaCollection
 import naksha.model.objects.NakshaFeature
+import naksha.model.objects.StandardMembers
 import naksha.model.request.FeatureTuple
 import naksha.model.request.SuccessResponse
 import naksha.model.request.Write
@@ -61,18 +67,32 @@ class PgGlobalBookTest {
     val catalog = NakshaCatalog(storage.id, "global_book_catalog")
     val collection = NakshaCollection("features_with_books", catalog.id).apply {
       databaseId = storage.id.text
-      members = MemberList()
+      members = MemberList(
+        Member("wide", MemberType.INT64).withRetain(MemberRetain.OFF),
+        Member("flag", MemberType.BOOLEAN).withRetain(MemberRetain.OFF),
+        Member("attributes", MemberType.TAG_MAP).withRetain(MemberRetain.OFF),
+        StandardMembers.Geometry.copy<Member>(recursive = true).withRetain(MemberRetain.OFF),
+      )
       indices = IndexList()
       defaultGlobalBookId = id.text
     }
     val featureId = "book-backed-feature"
-    val state = storage.newSession(options, false).use { writer ->
+    fun featureWithMembers(id: String) = NakshaFeature(id).apply {
+      setRaw("message", text)
+      setRaw("body", shape)
+      setRaw("inline_wide", Long.MIN_VALUE)
+      properties.setRaw("wide", Long.MAX_VALUE)
+      properties.setRaw("flag", false)
+      properties.setRaw("attributes", TagMap("source", "fixture"))
+      geometry = SpPoint(8.5, 50.25)
+    }
+    val state = storage.newSession(options.withJbonGzipPolicy(JbGzipPolicy(Int.MAX_VALUE)), false).use { writer ->
       val snapshot = writer.storeGlobalBook(NakshaBook(id.text).apply { memberValues.add(text); memberValues.add(shape) })
       assertEquals(id.number, snapshot.featureNumber)
       val result = writer.executeWrite(WriteRequest()
         .add(Write().createCatalog(catalog))
         .add(Write().createCollection(collection))
-        .add(Write().createFeature(collection, NakshaFeature(featureId).apply { setRaw("message", text); setRaw("body", shape) })))
+        .add(Write().createFeature(collection, featureWithMembers(featureId))))
       val tuple = assertNotNull(assertIs<SuccessResponse>(result, "$result").featureTupleList[2]?.tuple)
       assertEquals(id.number, tuple.globalBookTn?.featureNumber)
       writer.commit()
@@ -100,9 +120,9 @@ class PgGlobalBookTest {
       stored.featureBytes.size
     }
 
-    val noStructure = cold.newSession(options.withStructuredReferences(false), false).use { writer ->
+    val noStructure = cold.newSession(options.withStructuredReferences(false).withJbonGzipPolicy(JbGzipPolicy(Int.MAX_VALUE)), false).use { writer ->
       val result = writer.executeWrite(WriteRequest().add(Write().createFeature(collection,
-        NakshaFeature("text-backed-feature").apply { setRaw("message", text); setRaw("body", shape) })))
+        featureWithMembers("text-backed-feature"))))
       val tuple = assertNotNull(assertIs<SuccessResponse>(result, "$result").featureTupleList[0]?.tuple)
       writer.commit()
       tuple.tupleNumber
@@ -173,6 +193,48 @@ class PgGlobalBookTest {
       assertEquals(text, assertNotNull(oldRef.tuple).decodeFeature(null).getRaw("message"))
       assertEquals(replacementText, assertNotNull(newRef.tuple).decodeFeature(null).getRaw("message"))
       assertEquals(replacementId.number, reader.getDefaultBookOf(catalogNumber, collectionNumber)?.featureNumber)
+    }
+
+    // Use a fresh direct JDBC backend; the whole-row call must load the Kotlin module and old book on its own.
+    DriverManager.getConnection(url).use { jdbc ->
+      val relation = "${Id(catalog.id).schemaName().quotedName}.${Id(collection.id).tableName().quotedName}"
+      jdbc.createStatement().use { sql ->
+        sql.executeUpdate("""UPDATE $relation SET attributes = '{"n":9223372036854775807,"fraction":1.00000000000000000001}'::jsonb WHERE id = 'book-backed-feature'""")
+        jdbc.isReadOnly = true
+        jdbc.autoCommit = false
+        sql.executeQuery("""
+          SELECT id, decoded->>'message', decoded#>>'{body,detail}', decoded#>>'{geometry,type}',
+                 decoded#>>'{geometry,coordinates,0}', decoded#>>'{properties,wide}', decoded#>>'{properties,flag}',
+                 decoded#>>'{properties,attributes,n}', decoded#>>'{properties,attributes,fraction}',
+                 jsonb_typeof(decoded#>'{properties,wide}'), decoded->>'inline_wide',
+                 jsonb_typeof(decoded->'inline_wide'), get_byte(feature, 0), decoded->>'id'
+          FROM (SELECT id, feature, "naksha~admin".naksha_feature(t.*) AS decoded FROM $relation AS t LIMIT 10) AS sample
+        """.trimIndent()).use { rows ->
+          val messages = HashMap<String, String>()
+          while (rows.next()) {
+            val storedId = rows.getString(1)
+            messages[storedId] = rows.getString(2)
+            assertEquals(storedId, rows.getString(14))
+            if (storedId == featureId) {
+              assertEquals(shape.getRaw("detail"), rows.getString(3))
+              assertEquals("Point", rows.getString(4))
+              assertEquals("8.5", rows.getString(5))
+              assertEquals(Long.MAX_VALUE.toString(), rows.getString(6))
+              assertEquals("false", rows.getString(7))
+              assertEquals(Long.MAX_VALUE.toString(), rows.getString(8))
+              assertEquals("1.00000000000000000001", rows.getString(9))
+              assertEquals("number", rows.getString(10))
+              assertEquals(Long.MIN_VALUE.toString(), rows.getString(11))
+              assertEquals("number", rows.getString(12))
+              assertTrue(rows.getInt(13) != 0x1f)
+            }
+            if (storedId == "dense-policy-feature") assertEquals(0x1f, rows.getInt(13))
+          }
+          assertEquals(mapOf(featureId to text, "text-backed-feature" to text, "dense-policy-feature" to denseMessage,
+            "replacement-book-feature" to replacementText), messages)
+        }
+        jdbc.rollback()
+      }
     }
   }
 }

@@ -4,6 +4,7 @@ package naksha.geo
 
 import naksha.base.Platform
 import naksha.base.PlatformMap
+import naksha.base.illegalState
 
 /**
  * Geometry utilities.
@@ -38,9 +39,16 @@ actual class GeoUtil private actual constructor() {
         actual fun fromTWKB(raw: ByteArray?): SpGeometry? {
             if (raw == null) return null
             browserForbidden("fromTWKB")
-            val json = exec("ST_GeomFromTWKB($1::bytea)", raw) as String
+            val schema = postgisSchema()
+            val json = exec("$schema.ST_AsGeoJSON($schema.ST_GeomFromTWKB($1::bytea))", raw) as String
             return (Platform.fromJSON(json) as PlatformMap).proxy(SpGeometry::class)
         }
+
+        // The inspection function intentionally runs with a restricted search_path.
+        private fun postgisSchema(): String = js("""(function() {
+          var rows = plv8.execute("SELECT n.nspname FROM pg_catalog.pg_extension e JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace WHERE e.extname = 'postgis'");
+          return rows.length === 1 ? plv8.quote_ident(rows[0].nspname) : null;
+        })()""").unsafeCast<String?>() ?: throw illegalState("PostGIS is not installed")
 
         /**
          * Decode a EWKB GeoJSON geometry from encoded bytes.
