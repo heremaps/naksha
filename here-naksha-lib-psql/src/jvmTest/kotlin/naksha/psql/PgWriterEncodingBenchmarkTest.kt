@@ -26,6 +26,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Matched timings through the public PostgreSQL writer, not a prepared-UNNEST benchmark. @since 3.0 */
+@JbonBucketFixtures
 @EnabledIfEnvironmentVariable(named = "NAKSHA_TEST_WRITER_ENCODING_DB_URL", matches = ".+")
 class PgWriterEncodingBenchmarkTest {
   @Test

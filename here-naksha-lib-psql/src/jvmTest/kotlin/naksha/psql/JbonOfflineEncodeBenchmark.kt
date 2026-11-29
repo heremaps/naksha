@@ -21,6 +21,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Local CPU benchmark for producing JBON2 + separate TWKB payloads; writes neither files nor S3. @since 3.0 */
+@JbonBucketFixtures
 @EnabledIfEnvironmentVariable(named = "NAKSHA_JBON_OFFLINE_DIR", matches = ".+")
 class JbonOfflineEncodeBenchmark {
   private class Source(val feature: NakshaFeature, val bytes: Int)

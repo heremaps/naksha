@@ -15,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertTrue
 
 /** Sustained one-worker codec and object-reuse test over bounded local samples. No database or production import. @since 3.0 */
+@JbonBucketFixtures
 @EnabledIfEnvironmentVariable(named = "NAKSHA_JBON_SOAK_SECONDS", matches = "[1-9][0-9]*")
 class JbonCodecSoakTest {
   @Test
