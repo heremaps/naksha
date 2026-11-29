@@ -1,6 +1,8 @@
 package naksha.jbon
 
 import naksha.base.Platform.PlatformCompanion.UNDEFINED
+import naksha.base.PlatformListApi.PlatformListApiCompanion.array_get
+import naksha.base.PlatformMapApi.PlatformMapApiCompanion.map_iterator
 
 import naksha.base.*
 import naksha.base.TupleNumber
@@ -8,6 +10,7 @@ import naksha.geo.GeoUtil
 import naksha.geo.SpGeometry
 import naksha.model.Tuple
 import naksha.model.objects.MemberRetain
+import naksha.model.objects.NakshaFeature
 import kotlin.js.*
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmOverloads
@@ -54,8 +57,14 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
          */
         @JvmField
         @JsStatic
-        val wordUnicode = BooleanArray(128) {
-            (it in 'a'.code..'z'.code) || (it in 'A'.code..'Z'.code) || it == ':'.code
+        val wordUnicode = buildWordUnicode()
+
+        private fun buildWordUnicode(): BooleanArray {
+            val characters = BooleanArray(128)
+            for (i in 'a'.code..'z'.code) characters[i] = true
+            for (i in 'A'.code..'Z'.code) characters[i] = true
+            characters[':'.code] = true
+            return characters
         }
 
         /** The maximal encoding size (in bytes) of a string. */
@@ -82,10 +91,12 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
         @JvmStatic
         @JsStatic
         fun encode(feature: AnyObject, encoding: JbEncoding): Tuple {
-            val bytes = JbEncoder(encoding.globalBook).withMemberReferences(encoding.memberReferences, encoding.retainedMembers, encoding.memberSlots)
+            val bytes = JbEncoder(encoding.globalBook).apply { enableStructuredReferences = encoding.enableStructuredReferences }
+                .withMemberReferences(encoding.memberReferences, encoding.retainedMembers, encoding.memberSlots)
                 .buildTupleFromMap(feature)
-            val payload = if (encoding.gzip && bytes.size >= 1000) {
-                val compressed = Platform.gzipDeflate(bytes)
+            val policy = encoding.gzipPolicy
+            val payload = if (encoding.gzip && bytes.size >= policy.minBytes) {
+                val compressed = Platform.gzipDeflateAtLevel(bytes, policy.level)
                 if (compressed.size < bytes.size) compressed else bytes
             } else bytes
             return Tuple(payload, encoding.membersBook, encoding.globalBook, encoding.rowData)
@@ -554,7 +565,7 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
     /** Encode an exact reference if available; optionally try embedded substring compression. @since 3.0 */
     private fun encodeStringValue(string: String): Int {
         if (literalBookEncoding || !enableStringReferences) return encodeString(string)
-        if (global != null) return encodeText(string)
+        if (global != null) return encodeText(string, internUnmatchedWords = false)
         val ref = writeExactStringRef(string)
         return if (ref >= 0) ref else encodeString(string)
     }
@@ -594,11 +605,12 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
      * @param string The string to encode.
      * @return The offset of the value written.
      */
-    fun encodeText(string: String): Int {
+    fun encodeText(string: String): Int = encodeText(string, internUnmatchedWords = true)
+
+    private fun encodeText(string: String, internUnmatchedWords: Boolean): Int {
         if (!enableStringReferences || literalBookEncoding) return encodeString(string)
         val ref = writeExactStringRef(string)
         if (ref >= 0) return ref
-        val sb = StringBuilder()
         val start = end
         val global = this.global
         // Reserve the largest header: an embedded reference can be wider than the literal word.
@@ -606,6 +618,7 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
         var pos = bodyStart
         var i = 0
         var wordStart = -1
+        var wordInputStart = 0
         char_loop@ while (i < string.length) {
             val charStart = i
             val hi = string[i++]
@@ -616,7 +629,10 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
             } else hi.code
             check(unicode in 0..2_105_471)
             val isWordCode = unicode < 128 && wordUnicode[unicode]
-            if (isWordCode && wordStart < 0) wordStart = pos
+            if (isWordCode && wordStart < 0) {
+                wordStart = pos
+                wordInputStart = charStart
+            }
             if (wordStart >= 0 && (!isWordCode || i == string.length)) {
                 var size = pos - wordStart
                 if (isWordCode && size >= 2) {
@@ -624,28 +640,21 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
                     size++
                 }
                 if (size >= 3) {
-                    sb.clear()
-                    JbDecoder.readSubstring(this, wordStart, pos, sb)
-                    val subString = sb.toString()
+                    val wordEnd = if (isWordCode) i else charStart
+                    val subString = string.substring(wordInputStart, wordEnd)
                     var index = -1
                     var book = JB2_REF_BOOK_LOCAL
                     if (global != null) {
                         index = global.indexOfValue(subString)
                         if (index < 0) {
                             // Try URN-style prefixes ending in a colon.
-                            var reversePos = pos - 1
-                            val stopAt = wordStart + 3
-                            while (reversePos > stopAt) {
-                                val c = getInt8(reversePos).toInt() and 0xff
-                                if (':'.code == c) {
-                                    sb.clear()
-                                    JbDecoder.readSubstring(this, wordStart, reversePos, sb)
-                                    val prefix = sb.toString()
+                            var reversePos = wordEnd - 1
+                            while (reversePos > wordInputStart + 3) {
+                                if (string[reversePos] == ':') {
+                                    val prefix = string.substring(wordInputStart, reversePos)
                                     val pidx = global.indexOfValue(prefix)
                                     if (pidx in 0..JB2_MASK_24_LOW) {
-                                        // This word is ASCII. Translate its binary suffix length back to the input index.
-                                        val wordEnd = if (isWordCode) i else charStart
-                                        i = wordEnd - (pos - (reversePos + 1))
+                                        i = reversePos + 1
                                         pos = encodeStringRef(wordStart, pidx, JB2_REF_BOOK_GLOBAL, JB2_ADD_COLON)
                                         wordStart = -1
                                         continue@char_loop
@@ -658,10 +667,11 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
                         }
                     }
                     if (index !in 0..JB2_MASK_24_LOW) {
-                        index = addToLocalDictionary(subString)
+                        // Feature values must not pay for both a new suffix entry and a one-off reference.
+                        index = if (internUnmatchedWords) addToLocalDictionary(subString) else localDictByName?.get(subString) ?: -1
                         book = JB2_REF_BOOK_LOCAL
                     }
-                    if (isWordCode && wordStart == bodyStart && referenceSize(index, book) - 1 <= size) {
+                    if (internUnmatchedWords && isWordCode && wordStart == bodyStart && referenceSize(index, book) - 1 <= size) {
                         return encodeRef(index, book)
                     }
                     val add = if (isWordCode) JB2_ADD_NOTHING else when (unicode) {
@@ -674,14 +684,15 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
                         '_'.code -> JB2_ADD_UNDERSCORE
                         else -> JB2_ADD_NOTHING
                     }
-                    if (index in 0..JB2_MASK_24_LOW) {
+                    val literalBytes = size + if (add == JB2_ADD_NOTHING) 0 else 1
+                    if (index in 0..JB2_MASK_24_LOW && (internUnmatchedWords || (if (index < 256) 2 else 4) < literalBytes)) {
                         pos = encodeStringRef(wordStart, index, book, add)
                         if (isWordCode || add > 0) {
                             wordStart = -1
                             continue@char_loop
                         }
                     } else if (isWordCode) {
-                        break@char_loop
+                        break@char_loop // The last ASCII character was already emitted above.
                     }
                     wordStart = -1
                 }
@@ -810,19 +821,33 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
      */
     fun encodeObject(map: MapProxy<String, *>): Int {
         val start = startObject()
-        for (entry in map) {
-            val key = entry.key
-            val value = entry.value
-            writeKey(key)
-            pushPath(key)
-            try {
-                encodeValue(value)
-            } finally {
-                popPath()
+        val type = map::class
+        if (type == AnyObject::class || type == NakshaFeature::class) {
+            // These concrete proxies expose exactly the underlying entries in iteration order.
+            // Keep the public entries path for subclasses, which may override what is visible.
+            val entries = map_iterator(map.platformObject())
+            while (true) {
+                val next = entries.next()
+                if (next.done) break
+                val pair = next.value
+                val key = requireNotNull(map.toKey(array_get(pair, 0))) { "Object key can't be null" }
+                encodeObjectEntry(key, map.toValue(key, array_get(pair, 1)))
             }
+        } else {
+            for (entry in map) encodeObjectEntry(entry.key, entry.value)
         }
         endObject(start)
         return start
+    }
+
+    private fun encodeObjectEntry(key: String, value: Any?) {
+        writeKey(key)
+        pushPath(key)
+        try {
+            encodeValue(value)
+        } finally {
+            popPath()
+        }
     }
 
     /**
@@ -974,7 +999,8 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
         }
         if (value === UNDEFINED) return encodeUndefined()
         val book = global
-        if (enableStructuredReferences && !literalBookEncoding && book != null && JbValueMatch.isStructured(value) &&
+        if (enableStructuredReferences && !literalBookEncoding && book != null && (book !is JbBook || book.hasStructuredSlots) &&
+            JbValueMatch.isStructured(value) &&
             references?.hasDescendants(referenceNode) != true) {
             val index = book.indexOfValue(value)
             if (index >= 0) return encodeRef(index, JB2_REF_BOOK_GLOBAL)

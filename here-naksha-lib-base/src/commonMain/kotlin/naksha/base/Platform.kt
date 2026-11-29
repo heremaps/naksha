@@ -630,6 +630,9 @@ expect class Platform {
          */
         fun gzipDeflate(raw: ByteArray): ByteArray
 
+        /** Compress bytes at a caller-selected GZIP level (1–9). @since 3.0 */
+        fun gzipDeflateAtLevel(raw: ByteArray, level: Int): ByteArray
+
         /**
          * Decompress bytes.
          * @param compressed the bytes to decompress.

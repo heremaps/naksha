@@ -879,6 +879,9 @@ actual class Platform {
         @JvmStatic
         actual fun gzipDeflate(raw: ByteArray): ByteArray = GZip.gzip(raw)
 
+        @JvmStatic
+        actual fun gzipDeflateAtLevel(raw: ByteArray, level: Int): ByteArray = GZip.gzipAtLevel(raw, level)
+
         /**
          * Decompress bytes.
          * @param compressed The bytes to decompress.

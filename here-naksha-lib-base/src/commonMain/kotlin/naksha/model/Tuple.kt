@@ -34,6 +34,7 @@ import naksha.jbon.HeapBook
 import naksha.jbon.MemberValuesBook
 import naksha.jbon.JbDecoder2
 import naksha.jbon.JbEncoder2
+import naksha.jbon.JbGzipPolicy
 import naksha.base.NakshaError.NakshaErrorCompanion.ILLEGAL_STATE
 import naksha.base.NakshaException
 import naksha.base.Platform
@@ -256,6 +257,7 @@ data class Tuple @JvmOverloads constructor(
         /** Encode using a collection-owned declaration snapshot, without per-feature mutable-layout validation. Public/raw mutable-declaration entry points continue using their existing content-checked path. @since 3.0 */
         @JsStatic
         @JvmStatic
+        @JvmOverloads
         fun encodeWithLayout(
             raw: AnyObject,
             databaseNumber: Long,
@@ -268,9 +270,11 @@ data class Tuple @JvmOverloads constructor(
             processors: MemberProcessorMap? = session?.processors,
             requestedAction: Action? = null,
             atomic: Boolean? = null,
+            enableStructuredReferences: Boolean = session?.options?.enableStructuredReferences ?: true,
+            gzipPolicy: JbGzipPolicy = session?.options?.jbonGzipPolicy ?: JbGzipPolicy.DEFAULT,
         ): NewTuple = encode(raw, databaseNumber, catalogNumber, collectionNumber,
             layout.encodingMembers(), session, version, globalBook, processors,
-            requestedAction, atomic, layout)
+            requestedAction, atomic, layout, enableStructuredReferences, gzipPolicy)
 
         private fun encode(
             raw: AnyObject,
@@ -285,9 +289,12 @@ data class Tuple @JvmOverloads constructor(
             requestedAction: Action?,
             atomic: Boolean?,
             compiledLayout: CompiledMemberLayout? = null,
+            enableStructuredReferences: Boolean = session?.options?.enableStructuredReferences ?: true,
+            gzipPolicy: JbGzipPolicy = session?.options?.jbonGzipPolicy ?: JbGzipPolicy.DEFAULT,
         ): NewTuple {
             val (feature, encoding) = prepareEncoding(raw, databaseNumber, catalogNumber, collectionNumber, memberList,
-                session, version, globalBook, processors, requestedAction, atomic, compiledLayout)
+                session, version, globalBook, processors, requestedAction, atomic, compiledLayout,
+                enableStructuredReferences = enableStructuredReferences, gzipPolicy = gzipPolicy)
             return NewTuple(JbEncoder2.encode(feature, encoding), encoding.previousTupleNumber)
         }
 
@@ -307,6 +314,8 @@ data class Tuple @JvmOverloads constructor(
             copyFeature: Boolean = true,
             honorRetain: Boolean = false,
             retainOverride: MemberRetain? = null,
+            enableStructuredReferences: Boolean = session?.options?.enableStructuredReferences ?: true,
+            gzipPolicy: JbGzipPolicy = session?.options?.jbonGzipPolicy ?: JbGzipPolicy.DEFAULT,
         ): Pair<AnyObject, JbEncoding> {
             // Find members.
             val idPath = compiledLayout?.pathForName(StandardMembers.Id.name) ?: memberList.useMember(StandardMembers.Id).path
@@ -485,7 +494,8 @@ data class Tuple @JvmOverloads constructor(
             return Pair(f, JbEncoding(custom, globalBook, references, prevTn,
                 retainedMembers = retainedCustom?.let(::RetainedMembers),
                 rowData = TupleRowData(newTn, id.text, globalBookFeatureNumber = globalBookTn?.featureNumber),
-                memberSlots = if (compiledLayout != null) slots else null))
+                memberSlots = if (compiledLayout != null) slots else null,
+                enableStructuredReferences = enableStructuredReferences, gzipPolicy = gzipPolicy))
         }
 
         /**

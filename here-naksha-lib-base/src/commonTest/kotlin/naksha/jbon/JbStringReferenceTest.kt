@@ -108,10 +108,41 @@ class JbStringReferenceTest {
     val decoder = JbDecoder2(global).mapBytes(encoded(encoder))
     assertTrue(decoder.unitSize(punctuation) < "hello!".length + 1)
     assertEquals("hello!", decoder.decodeValueAt(punctuation))
-    // The compressed tail may reference the local book; decode the whole tuple to load it.
     assertContentEquals(bytes(0xdc, 1), encoded(encoder).copyOfRange(prefix + 1, prefix + 3))
     val feature = AnyObject().apply { setRaw("prefix", "urn:here:type!") }
     decoder.mapBytes(encoder.buildTupleFromMap(feature))
     assertEquals("urn:here:type!", decoder.toAnyObject().getRaw("prefix"))
+  }
+
+  @Test
+  fun unrelatedBookDoesNotInternUnmatchedValueWords() {
+    val book = JbBook(BookType.GLOBAL_BOOK, arrayOf("irrelevant"))
+    val texts = listOf("alpha bravo charlie", "déjà unicode🙂 tally", "one two", "three xx", "multiple:levels:without:match!")
+    val feature = AnyObject().apply { for ((i, text) in texts.withIndex()) setRaw("item$i", text) }
+    val baseline = JbEncoder().buildTupleFromMap(feature)
+    val packed = JbEncoder(book).buildTupleFromMap(feature)
+    assertContentEquals(baseline, packed)
+    val decoded = JbDecoder(book).mapBytes(packed).toAnyObject()
+    for ((i, text) in texts.withIndex()) assertEquals(text, decoded.getRaw("item$i"))
+  }
+
+  @Test
+  fun objectEncodingKeepsOrderAndHonorsCustomEntries() {
+    val visible = AnyObject().apply {
+      setRaw("second", "recorded first")
+      setRaw("first", null)
+      setRaw("data", byteArrayOf(1, -2, 3))
+      setRaw("child", AnyObject().apply { setRaw("inner", 8) })
+    }
+    val custom = object : AnyObject() {
+      override val entries get() = visible.entries
+    }.apply { setRaw("hidden", true) }
+    val encoder = JbEncoder()
+    val fast = encoder.buildTupleFromMap(visible)
+    val fallback = encoder.buildTupleFromMap(custom)
+    assertContentEquals(fallback, fast)
+    val decoded = JbDecoder().mapBytes(fallback).toAnyObject()
+    assertEquals(listOf("second", "first", "data", "child"), decoded.keys.toList())
+    assertEquals(null, decoded.getRaw("hidden"))
   }
 }

@@ -3,6 +3,7 @@
 package naksha.model
 
 import naksha.base.fn.Fn3
+import naksha.jbon.JbGzipPolicy
 import naksha.model.objects.NakshaFeature
 import kotlin.js.JsExport
 import kotlin.js.JsName
@@ -133,7 +134,21 @@ data class SessionOptions @JvmOverloads constructor(
      */
     @JvmField
     val logLevel: String? = null,
+
+    /** Enable exact object/array compression for new feature writes. This never changes reads or string references. @since 3.0 */
+    @JvmField
+    val enableStructuredReferences: Boolean = true,
+
+    /** Optional JBON2 compression policy for new writes. @since 3.0 */
+    @JvmField
+    val jbonGzipPolicy: JbGzipPolicy = JbGzipPolicy.DEFAULT,
 ) {
+    /** Return a copy with the requested structure-reference policy for new writes. @since 3.0 */
+    fun withStructuredReferences(enabled: Boolean): SessionOptions = copy(enableStructuredReferences = enabled)
+
+    /** Return a copy with the requested JBON2 compression policy for new writes. @since 3.0 */
+    fun withJbonGzipPolicy(policy: JbGzipPolicy): SessionOptions = copy(jbonGzipPolicy = policy)
+
     /**
      * The stream-identifier for this session.
      * @since 3.0

@@ -813,6 +813,14 @@ return value;
             throw UnsupportedOperationException("gzipDeflate is not implemented in the current environment")
         }
 
+        @JsStatic
+        actual fun gzipDeflateAtLevel(raw: ByteArray, level: Int): ByteArray {
+            if (level !in 1..9) throw illegalArg("GZIP level must be 1–9")
+            if (level == 6) return gzipDeflate(raw)
+            if (isPlv8()) return js("new Int8Array(require('pako').gzip(new Uint8Array(raw), {level: level}))").unsafeCast<ByteArray>()
+            throw UnsupportedOperationException("gzipDeflate is not implemented in the current environment")
+        }
+
         /**
          * Decompress bytes.
          * @param compressed The bytes to decompress.

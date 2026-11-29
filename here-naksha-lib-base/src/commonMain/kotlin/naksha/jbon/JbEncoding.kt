@@ -1,13 +1,15 @@
 package naksha.jbon
 
 import naksha.base.TupleNumber
+import naksha.base.illegalArg
 import naksha.model.TupleRowData
 import kotlin.js.JsExport
+import kotlin.jvm.JvmOverloads
 
 /** Prepared row inputs. The predecessor is a write expectation, not part of the feature payload. @since 3.0 */
 @Suppress("OPT_IN_USAGE")
 @JsExport
-data class JbEncoding(
+data class JbEncoding @JvmOverloads constructor(
   val membersBook: IBook,
   val globalBook: IBook? = null,
   val memberReferences: JbMemberReferencePlan? = null,
@@ -16,7 +18,23 @@ data class JbEncoding(
   val retainedMembers: RetainedMembers? = null,
   val rowData: TupleRowData? = null,
   val memberSlots: MemberSlotMap? = null,
+  /** Emit exact object/array references when available; string and member references are independent. @since 3.0 */
+  val enableStructuredReferences: Boolean = true,
+  /** Applies when [gzip] is enabled. Ineffective compression always falls back to the raw payload. @since 3.0 */
+  val gzipPolicy: JbGzipPolicy = JbGzipPolicy.DEFAULT,
 )
+
+/** Controls optional per-feature GZIP; it does not change the read format or compress the TWKB column. @since 3.0 */
+@JsExport
+data class JbGzipPolicy @JvmOverloads constructor(val minBytes: Int = 1000, val level: Int = 6) {
+  init {
+    if (minBytes < 0 || level !in 1..9) throw illegalArg("GZIP requires non-negative minBytes and level 1–9")
+  }
+
+  companion object {
+    val DEFAULT = JbGzipPolicy()
+  }
+}
 
 /** Immutable mask of slots intentionally left inline in the prepared feature. @since 3.0 */
 @JsExport
