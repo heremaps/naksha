@@ -33,7 +33,12 @@ class JbBook(
   private var objectWidths = 0
   private var arrayWidths = 0
 
-  internal val hasStructuredSlots: Boolean get() = structuredSlots.isNotEmpty()
+  /** Whether this snapshot indexes any non-string structured values for exact lookup. @since 3.0 */
+  val hasStructuredSlots: Boolean get() = structuredSlots.isNotEmpty()
+
+  /** Isolate the backing proxies and their lazy caches for a separate encoding worker. @since 3.0 */
+  fun forEncodingWorker(): JbBook = if (!hasStructuredSlots) this else
+    JbBook(bookType, values, names, databaseNumber, databaseId, featureNumber, id)
 
   init {
     if ((databaseNumber == null) != (featureNumber == null)) throw illegalArg("Book identity requires both numbers")

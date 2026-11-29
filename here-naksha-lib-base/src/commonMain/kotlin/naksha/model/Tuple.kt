@@ -276,6 +276,23 @@ data class Tuple @JvmOverloads constructor(
             layout.encodingMembers(), session, version, globalBook, processors,
             requestedAction, atomic, layout, enableStructuredReferences, gzipPolicy)
 
+        /** Prepare a write with the collection's retention policies before encoding its payload. @since 3.0 */
+        @JvmStatic
+        @JsStatic
+        fun prepareWriteWithLayout(
+            raw: AnyObject,
+            databaseNumber: Long,
+            catalogNumber: Int,
+            collectionNumber: Int,
+            layout: CompiledMemberLayout,
+            session: IWriteSession,
+            globalBook: IBook?,
+            action: Action?,
+            atomic: Boolean?,
+        ): Pair<AnyObject, JbEncoding> = prepareEncoding(raw, databaseNumber, catalogNumber, collectionNumber,
+            layout.encodingMembers(), session, session.version.number, globalBook, session.processors, action, atomic,
+            compiledLayout = layout, honorRetain = true)
+
         private fun encode(
             raw: AnyObject,
             databaseNumber: Long,
@@ -330,7 +347,7 @@ data class Tuple @JvmOverloads constructor(
                 if (honorRetain && compiledLayout != null) {
                     for (slot in 0 until compiledLayout.size) {
                         val entry = compiledLayout.entryAt(slot)
-                        if ((retainOverride ?: entry.retain) != MemberRetain.ALWAYS) paths.add(entry.path)
+                        paths.add(entry.path)
                     }
                 }
                 shallowCopy(raw, paths.toTypedArray())
@@ -455,11 +472,12 @@ data class Tuple @JvmOverloads constructor(
                 // Write the (possibly processor-derived) value back so the encoder emits a reference
                 // into the members-book for it; server-stamped members (app_id, author, ...) are absent
                 // from the client feature otherwise and would be missing from the encoded blob.
+                // The change counter is derived from stored state on update, never retained as a client literal.
                 val fixedMember = memberName == TN || memberName == NEXT_VERSION || memberName == ORIGIN ||
-                    memberName == GLOBAL_BOOK_FN || memberName == StandardMembers.Id.name
+                    memberName == GLOBAL_BOOK_FN || memberName == StandardMembers.Id.name || memberName == CHANGE_COUNT
                 val retain = if (honorRetain && !fixedMember) retainOverride ?: entry?.retain ?: member!!.retain else null
                 val keepInline = retain == MemberRetain.ALWAYS ||
-                    retain == MemberRetain.ON && originalValue != null && originalValue != memberValue
+                    retain == MemberRetain.ON && originalValue != null && !sameRetainedValue(originalValue, memberValue)
                 if (memberName != TN && memberName != NEXT_VERSION && memberName != ORIGIN && memberName != GLOBAL_BOOK_FN && !keepInline) {
                     f.setPath(memberValue ?: UNDEFINED, writePath)
                 }
@@ -496,6 +514,17 @@ data class Tuple @JvmOverloads constructor(
                 rowData = TupleRowData(newTn, id.text, globalBookFeatureNumber = globalBookTn?.featureNumber),
                 memberSlots = if (compiledLayout != null) slots else null,
                 enableStructuredReferences = enableStructuredReferences, gzipPolicy = gzipPolicy))
+        }
+
+        private fun sameRetainedValue(original: Any, extracted: Any?): Boolean {
+            if (original == extracted) return true
+            // Different integer widths encode the same JSON number when their values agree.
+            if (original is Byte || original is Short || original is Int || original is Long) {
+                if (extracted is Byte || extracted is Short || extracted is Int || extracted is Long) {
+                    return (original as Number).toLong() == (extracted as Number).toLong()
+                }
+            }
+            return false
         }
 
         /**

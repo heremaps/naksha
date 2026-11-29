@@ -141,7 +141,7 @@ data class SessionOptions @JvmOverloads constructor(
 
     /** Optional JBON2 compression policy for new writes. @since 3.0 */
     @JvmField
-    val jbonGzipPolicy: JbGzipPolicy = JbGzipPolicy.DEFAULT,
+    val jbonGzipPolicy: JbGzipPolicy = JbGzipPolicy.SIZE_FIRST,
 ) {
     /** Return a copy with the requested structure-reference policy for new writes. @since 3.0 */
     fun withStructuredReferences(enabled: Boolean): SessionOptions = copy(enableStructuredReferences = enabled)

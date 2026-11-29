@@ -1,5 +1,6 @@
 package naksha.psql
 
+import naksha.jbon.JbEncoder
 import naksha.jbon.MemberMap
 
 import naksha.base.*
@@ -129,13 +130,18 @@ open class PgCollection @JvmOverloads constructor(
   internal val defaultGlobalBookId: String? = naksha.defaultGlobalBookId
 
   /** Encode through the immutable collection layout while retaining session processing and feature preparation. @since 3.0 */
-  fun encodeFeature(feature: naksha.model.objects.NakshaFeature, session: IWriteSession, action: Action? = null, atomic: Boolean? = null): NewTuple =
-    Tuple.encodeWithLayout(feature, tuple.tupleNumber.databaseNumber, catalogId.intValue,
-      id.intValue, memberLayout, session.version.number, session,
+  fun encodeFeature(feature: naksha.model.objects.NakshaFeature, session: IWriteSession, action: Action? = null, atomic: Boolean? = null): NewTuple {
+    val (prepared, encoding) = prepareFeature(feature, session, action, atomic)
+    return NewTuple(JbEncoder.encode(prepared, encoding), encoding.previousTupleNumber)
+  }
+
+  internal fun prepareFeature(feature: naksha.model.objects.NakshaFeature, session: IWriteSession, action: Action?, atomic: Boolean?) =
+    Tuple.prepareWriteWithLayout(feature, tuple.tupleNumber.databaseNumber, catalogId.intValue,
+      id.intValue, memberLayout, session,
       globalBook = defaultGlobalBookId?.let { bookId ->
         session.getGlobalBook(Id(bookId)) ?: throw illegalState("Missing default global book: $bookId")
       },
-      requestedAction = action, atomic = atomic)
+      action = action, atomic = atomic)
 
   /**
    * The columns to expect in the table.
@@ -347,10 +353,10 @@ open class PgCollection @JvmOverloads constructor(
       return when (memberType) {
         // The standard tuple-number (tn) is handled differently, split into feature-number and version
         // Other tuple-numbers are currently not supported, but they will be, we will store them as byte-array
-        BYTE_ARRAY, TUPLE_NUMBER -> PgColumn(index, member, "STORAGE $EXTENDED")
+         BYTE_ARRAY, TUPLE_NUMBER -> PgColumn(index, member, "STORAGE ${if (member.storageCompression == false) EXTERNAL else EXTENDED}")
         STRING -> PgColumn(index, member, "STORAGE $MAIN COLLATE \"C\"")
         TAG_MAP, TAG_LIST -> PgColumn(index, member, "STORAGE $MAIN")
-        SPATIAL -> PgColumn(index, member, "STORAGE $EXTERNAL")
+         SPATIAL -> PgColumn(index, member, "STORAGE ${if (member.storageCompression == true) EXTENDED else EXTERNAL}")
         else -> PgColumn(index, member, "STORAGE $PLAIN")
       }
     }

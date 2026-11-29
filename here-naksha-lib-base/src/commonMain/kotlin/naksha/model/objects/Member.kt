@@ -193,6 +193,9 @@ open class Member() : AnyObject(), Comparator<Member> {
      */
     var retain: MemberRetain by RETAIN
 
+    /** Optional database compression for a byte-array member. Null keeps the storage default. @since 3.0 */
+    var storageCompression: Boolean? by STORAGE_COMPRESSION
+
     /** Fluent setter for [retain]; returns this for chaining. */
     fun withRetain(value: MemberRetain?): Member {
         retain = value ?: MemberRetain.ON
@@ -601,6 +604,7 @@ open class Member() : AnyObject(), Comparator<Member> {
         }
         private val BOOLEAN_FALSE = NotNullProperty<Member, Boolean>(Boolean::class) { _, _ -> false }
         private val BOOLEAN_TRUE = NotNullProperty<Member, Boolean>(Boolean::class) { _, _ -> true }
+        private val STORAGE_COMPRESSION = NullableProperty<Member, Boolean>(Boolean::class)
     }
 
     /**
