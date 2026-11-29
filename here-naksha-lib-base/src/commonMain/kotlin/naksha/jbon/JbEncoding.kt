@@ -33,6 +33,8 @@ data class JbGzipPolicy @JvmOverloads constructor(val minBytes: Int = 1000, val 
 
   companion object {
     val DEFAULT = JbGzipPolicy()
+    /** Size-first writes: try maximum-effort GZIP from 128 bytes and keep raw if smaller. @since 3.0 */
+    val SIZE_FIRST = JbGzipPolicy(128, 9)
   }
 }
 
