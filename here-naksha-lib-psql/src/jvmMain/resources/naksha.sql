@@ -415,7 +415,7 @@ SET search_path FROM CURRENT
 AS $$
   SELECT naksha_jbon2_feature_to_json(jbon)::jsonb
 $$;
--- TODO change or create this feature to also take member input (other DB columns) to obtain back jsonb feature, in use case where ad hoc admin task needs to be done in DB admin tool like DBeaver
+-- Decode a standalone payload. Use the whole-row overload for persisted collection rows.
 CREATE OR REPLACE FUNCTION naksha_feature(feature bytea) RETURNS jsonb
 LANGUAGE 'plpgsql' IMMUTABLE PARALLEL SAFE STRICT
 SET search_path FROM CURRENT
@@ -444,6 +444,25 @@ BEGIN
   RAISE EXCEPTION 'Unsupported feature encoding: expected JBON2 or GZIP-compressed JBON2'
     USING ERRCODE = '22000';
 END $$;
+
+-- Inspection only. Keep the composite typed across the PLV8 boundary; only JSON-valued members need the text side channel.
+CREATE OR REPLACE FUNCTION "naksha~admin".naksha_decode_row(row_value anyelement, row_type oid, exact_json text) RETURNS text
+LANGUAGE plv8 STABLE PARALLEL UNSAFE STRICT SECURITY INVOKER
+SET search_path = "naksha~admin", pg_catalog, pg_temp
+AS $$
+  if (typeof require !== "function") {
+    plv8.find_function('"naksha~admin".es_modules_init')();
+  }
+  const names = Object.keys(row_value);
+  return require("naksha_psql").naksha_decode_row(row_type, names, names.map(name => row_value[name]), exact_json);
+$$;
+
+CREATE OR REPLACE FUNCTION "naksha~admin".naksha_feature(row_value anyelement) RETURNS jsonb
+LANGUAGE sql STABLE PARALLEL UNSAFE STRICT SECURITY INVOKER
+SET search_path = pg_catalog
+AS $$
+  SELECT "naksha~admin".naksha_decode_row(row_value, pg_typeof(row_value)::oid, to_jsonb(row_value)::text)::jsonb
+$$;
 
 -- Geometries are always stored as raw `TWKB`.
 CREATE OR REPLACE FUNCTION naksha_geometry(geo bytea) RETURNS geometry
