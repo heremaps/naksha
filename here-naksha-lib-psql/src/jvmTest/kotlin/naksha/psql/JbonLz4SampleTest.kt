@@ -17,6 +17,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /** Local, bounded measurement; uses only a JDBC-session temp table and does not print feature data. @since 3.0 */
+@JbonBucketFixtures
 @EnabledIfEnvironmentVariable(named = "NAKSHA_JBON_SAMPLE_DIR", matches = ".+")
 class JbonLz4SampleTest {
   @Test

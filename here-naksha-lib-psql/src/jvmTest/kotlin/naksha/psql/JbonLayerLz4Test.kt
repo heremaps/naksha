@@ -9,6 +9,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** PostgreSQL TOAST LZ4 reference for compact JSON stored as bytea, not a reconstruction of an older schema. @since 3.0 */
+@JbonBucketFixtures
 @EnabledIfEnvironmentVariable(named = "NAKSHA_JBON_LAYER_LZ4_URL", matches = ".+")
 class JbonLayerLz4Test {
   @Test

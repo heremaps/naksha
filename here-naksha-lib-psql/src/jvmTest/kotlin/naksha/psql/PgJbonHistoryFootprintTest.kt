@@ -30,6 +30,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Local history footprint through the public writer, with implicit indexes and a spatial GiST. @since 3.0 */
+@JbonBucketFixtures
 @EnabledIfEnvironmentVariable(named = "NAKSHA_JBON_HISTORY_DB_URL", matches = ".+")
 class PgJbonHistoryFootprintTest {
   @Test

@@ -46,6 +46,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Bounded, single-writer comparison on the real Naksha write and read paths. @since 3.0 */
+@JbonBucketFixtures
 @EnabledIfEnvironmentVariable(named = "NAKSHA_JBON_INGEST_DIR", matches = ".+")
 class PgJbonIngestBenchmark {
   @Test

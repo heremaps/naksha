@@ -19,6 +19,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /** Local payload census. No SQL, S3, or archive writes. @since 3.0 */
+@JbonBucketFixtures
 @EnabledIfEnvironmentVariable(named = "NAKSHA_JBON_LAYER_FIXTURES", matches = ".+")
 class JbonLayerSizingTest {
   private data class Profile(val name: String, val slots: Int, val structures: Boolean, val maxStructuredSlots: Int = 128)
