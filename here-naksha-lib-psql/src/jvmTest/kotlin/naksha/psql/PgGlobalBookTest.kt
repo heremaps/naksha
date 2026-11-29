@@ -1,9 +1,11 @@
 package naksha.psql
 
 import java.sql.DriverManager
+import naksha.base.AnyObject
 import naksha.base.Id
 import naksha.base.NakshaException
 import naksha.jbon.JbDecoder
+import naksha.jbon.JbGzipPolicy
 import naksha.model.Naksha
 import naksha.model.objects.IndexList
 import naksha.model.objects.MemberList
@@ -45,6 +47,7 @@ class PgGlobalBookTest {
     val storage = PgStorage(config, true, false)
     val options = Naksha.useAdminOptions()
     val text = "long repeated static value supplied by the global book"
+    val shape = AnyObject().apply { setRaw("detail", "a long descriptive value found only within the object") }
     val id = Id("example-global-book")
     val rollbackId = Id("rolled-back-book")
     storage.newSession(options, false).use { writer ->
@@ -64,12 +67,12 @@ class PgGlobalBookTest {
     }
     val featureId = "book-backed-feature"
     val state = storage.newSession(options, false).use { writer ->
-      val snapshot = writer.storeGlobalBook(NakshaBook(id.text).apply { memberValues.add(text) })
+      val snapshot = writer.storeGlobalBook(NakshaBook(id.text).apply { memberValues.add(text); memberValues.add(shape) })
       assertEquals(id.number, snapshot.featureNumber)
       val result = writer.executeWrite(WriteRequest()
         .add(Write().createCatalog(catalog))
         .add(Write().createCollection(collection))
-        .add(Write().createFeature(collection, NakshaFeature(featureId).apply { setRaw("message", text) })))
+        .add(Write().createFeature(collection, NakshaFeature(featureId).apply { setRaw("message", text); setRaw("body", shape) })))
       val tuple = assertNotNull(assertIs<SuccessResponse>(result, "$result").featureTupleList[2]?.tuple)
       assertEquals(id.number, tuple.globalBookTn?.featureNumber)
       writer.commit()
@@ -79,7 +82,7 @@ class PgGlobalBookTest {
     val cold = PgStorage(config, false, false)
     assertNull(cold.database.cachedGlobalBook(id.number), "new storage must have an empty book cache")
     Naksha.cache.clear(storage)
-    cold.newSession(options, true).use { reader ->
+    val matchedSize = cold.newSession(options, true).use { reader ->
       val reference = FeatureTuple(state)
       reader.loadTuples(listOf(reference))
       val stored = assertNotNull(reference.tuple)
@@ -94,6 +97,45 @@ class PgGlobalBookTest {
       assertFailsWith<NakshaException>("the payload must contain an actual reference, not a literal fallback") {
         withoutBook.decodeFeature(null)
       }
+      stored.featureBytes.size
+    }
+
+    val noStructure = cold.newSession(options.withStructuredReferences(false), false).use { writer ->
+      val result = writer.executeWrite(WriteRequest().add(Write().createFeature(collection,
+        NakshaFeature("text-backed-feature").apply { setRaw("message", text); setRaw("body", shape) })))
+      val tuple = assertNotNull(assertIs<SuccessResponse>(result, "$result").featureTupleList[0]?.tuple)
+      writer.commit()
+      tuple.tupleNumber
+    }
+    Naksha.cache.clear(cold)
+    cold.newSession(options, true).use { reader ->
+      val reference = FeatureTuple(noStructure)
+      reader.loadTuples(listOf(reference))
+      val stored = assertNotNull(reference.tuple)
+      assertTrue(stored.featureBytes.size > matchedSize, "disabling matches should write the structure inline")
+      assertEquals(id.number, stored.globalBookTn?.featureNumber)
+      val decoded = stored.decodeFeature(null)
+      assertEquals(text, decoded.getRaw("message"))
+      assertEquals(shape.getRaw("detail"), assertIs<AnyObject>(decoded["body"]).getRaw("detail"))
+      assertFailsWith<NakshaException> { stored.copy(globalBook = null).decodeFeature(null) }
+    }
+
+    val denseMessage = "independent compressible content outside the global book ".repeat(10)
+    val denseState = cold.newSession(options.withJbonGzipPolicy(JbGzipPolicy(128, 9)), false).use { writer ->
+      val result = writer.executeWrite(WriteRequest().add(Write().createFeature(collection,
+        NakshaFeature("dense-policy-feature").apply { setRaw("message", denseMessage) })))
+      val tuple = assertNotNull(assertIs<SuccessResponse>(result, "$result").featureTupleList[0]?.tuple)
+      writer.commit()
+      tuple.tupleNumber
+    }
+    Naksha.cache.clear(cold)
+    cold.newSession(options, true).use { reader ->
+      val reference = FeatureTuple(denseState)
+      reader.loadTuples(listOf(reference))
+      val tuple = assertNotNull(reference.tuple)
+      assertEquals(0x1f.toByte(), tuple.featureBytes[0])
+      assertEquals(0x8b.toByte(), tuple.featureBytes[1])
+      assertEquals(denseMessage, tuple.decodeFeature(null).getRaw("message"))
     }
 
     val replacementId = Id("replacement-global-book")

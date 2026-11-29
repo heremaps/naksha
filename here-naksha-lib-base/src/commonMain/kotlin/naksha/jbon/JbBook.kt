@@ -28,6 +28,12 @@ class JbBook(
   private val nameSlots = HashMap<String, Int>()
   private val stringSlots = HashMap<String, Int>()
   private val structuredSlots = HashMap<Int, ArrayList<Int>>()
+  private val objectKeySignatures = HashSet<Int>()
+  private var objectKeySignaturesComplete = true
+  private var objectWidths = 0
+  private var arrayWidths = 0
+
+  internal val hasStructuredSlots: Boolean get() = structuredSlots.isNotEmpty()
 
   init {
     if ((databaseNumber == null) != (featureNumber == null)) throw illegalArg("Book identity requires both numbers")
@@ -45,6 +51,15 @@ class JbBook(
       } else if (JbValueMatch.isStructured(value)) {
         val hash = JbValueMatch.fingerprint(value) ?: continue
         structuredSlots.getOrPut(hash) { ArrayList() }.add(i)
+        when (value) {
+          is MapProxy<*, *> -> {
+            objectWidths = objectWidths or (1 shl value.size)
+            val signature = JbValueMatch.keySignature(value)
+            if (signature == null) objectKeySignaturesComplete = false
+            else objectKeySignatures.add(signature)
+          }
+          is ListProxy<*> -> arrayWidths = arrayWidths or (1 shl value.size)
+        }
       }
     }
   }
@@ -54,7 +69,11 @@ class JbBook(
   override fun getStringAt(index: Int): String? = values.getOrNull(index) as? String
   override fun indexOfValue(value: Any?): Int {
     if (value is String) return stringSlots[value] ?: -1
-    if (!JbValueMatch.isStructured(value)) return -1
+    if (!hasStructuredSlots || !JbValueMatch.isStructured(value) || !canMatchWidth(value)) return -1
+    if (objectKeySignaturesComplete && value is AnyObject && value::class == AnyObject::class) {
+      val signature = JbValueMatch.keySignature(value)
+      if (signature != null && signature !in objectKeySignatures) return -1
+    }
     val hash = JbValueMatch.fingerprint(value) ?: return -1
     val slots = structuredSlots[hash] ?: return -1
     for (i in 0 until minOf(slots.size, 16)) {
@@ -62,6 +81,25 @@ class JbBook(
       if (JbValueMatch.equal(values[slot], value)) return slot
     }
     return -1
+  }
+
+  private fun canMatchWidth(value: Any?): Boolean {
+    val mask: Int
+    val width: Int
+    when (value) {
+      is MapProxy<*, *> -> {
+        mask = objectWidths
+        if (mask == 0) return false
+        width = value.size
+      }
+      is ListProxy<*> -> {
+        mask = arrayWidths
+        if (mask == 0) return false
+        width = value.size
+      }
+      else -> return false
+    }
+    return width in 0..JbValueMatch.MAX_CHILDREN && (mask and (1 shl width)) != 0
   }
   override fun hasNames(): Boolean = names != null
   override fun indexOfName(name: String): Int = nameSlots[name] ?: -1
