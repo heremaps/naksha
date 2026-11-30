@@ -761,6 +761,7 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
      * @return The start offset of the structure.
      */
     fun endStruct(structType: Int, start: Int): Int {
+        if ((structType and JB2_STRUCT_TYPE_MASK) == JB2_STRUCT_RESERVED_MAP) throw illegalArg("JBON2 structure tag 1 is reserved")
         val contentSize = end - start - 5
         require(contentSize >= 0) { "Structure size must be >= 0, but was: $contentSize" }
         val contentStart = start + 5
@@ -790,12 +791,6 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
 
     /** Close an [Object]. */
     fun endObject(start: Int): Int = endStruct(JB2_STRUCT_OBJECT, start)
-
-    /** Start a [Map] (arbitrary primitive keys). */
-    fun startMap(): Int = startStruct()
-
-    /** Close a [Map]. */
-    fun endMap(start: Int): Int = endStruct(JB2_STRUCT_MAP, start)
 
     /**
      * Write an object key using an exact string reference where available, or intern it in the local string table.

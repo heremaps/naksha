@@ -3,18 +3,22 @@ package naksha.jbon
 import naksha.base.AnyObject
 import naksha.base.AnyList
 import naksha.base.Id
+import naksha.base.NakshaException
 import naksha.model.objects.NakshaFeature
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class JbBookBuilderTest {
   @Test
   fun mergesWorkerSamplesAndKeepsRepeatableHighValueStrings() {
-    val a = JbBookBuilder(32, 4)
-    val b = JbBookBuilder(32, 4)
-    val whole = JbBookBuilder(32, 4)
+    val config = JbBookBuilderConfig(candidateLimit = 32, bookLimit = 4)
+    val a = JbBookBuilder(config)
+    val b = JbBookBuilder(config)
+    val whole = JbBookBuilder(config)
     val repeat = "same identifier-like string in all sample values"
     for (i in 0 until 12) {
       val sample = NakshaFeature((i + 1).toString()).apply {
@@ -24,15 +28,66 @@ class JbBookBuilderTest {
       (if (i % 2 == 0) a else b).sample(sample)
       whole.sample(sample)
     }
-    val merged = JbBookBuilder.merge(a, b).build().memberValues
+    val summary = JbBookBuilder.merge(a, b)
+    assertSame(config, summary.config)
+    val merged = summary.build().memberValues
     assertEquals(whole.build().memberValues.toList(), merged.toList())
     assertEquals(repeat, merged.first())
     assertFalse(merged.any { (it as? String)?.startsWith("one-off-") == true })
   }
 
   @Test
+  fun mergeRequiresSharedConfigurationIdentity() {
+    val config = JbBookBuilderConfig(bookLimit = 16)
+    val copy = config.copy()
+    assertEquals(config, copy)
+    assertFailsWith<NakshaException> { JbBookBuilder.merge(JbBookBuilder(config), JbBookBuilder(copy)) }
+    assertSame(JbBookBuilderConfig.DEFAULT, JbBookBuilder.merge(JbBookBuilder(), JbBookBuilder()).config)
+  }
+
+  @Test
+  fun acceptsLargeBudgetsWithoutAllocatingThemUpFront() {
+    val config = JbBookBuilderConfig(candidateLimit = 2_000_000, bookLimit = Int.MAX_VALUE,
+      maxStringLength = Int.MAX_VALUE, maxNodesPerSample = Int.MAX_VALUE,
+      sampleStructures = true, maxStructuredSlots = Int.MAX_VALUE, structuredCandidateLimit = Int.MAX_VALUE)
+    val builder = JbBookBuilder(config)
+    repeat(4) {
+      builder.sample(NakshaFeature().apply { setRaw("testValue", "a string worth keeping in the book") })
+    }
+    assertTrue(builder.build().memberValues.contains("a string worth keeping in the book"))
+    assertFalse(JbBookBuilder.shouldPrune(1, Int.MAX_VALUE))
+    assertFalse(JbBookBuilder.shouldPrune(125, 100))
+    assertTrue(JbBookBuilder.shouldPrune(126, 100))
+    assertFailsWith<NakshaException> { config.copy(candidateLimit = -1) }
+  }
+
+  @Test
+  fun structuredBudgetsAreIndependentAndCanUseMoreThan128Slots() {
+    val config = JbBookBuilderConfig(candidateLimit = 0, bookLimit = 140, sampleStructures = true,
+      maxStructuredSlots = 160, structuredCandidateLimit = 160)
+    val builder = JbBookBuilder(config)
+    val disabled = JbBookBuilder(config.copy(structuredCandidateLimit = 0))
+    val emptyBook = JbBookBuilder(config.copy(bookLimit = 0))
+    for (i in 0 until 150) {
+      val value = AnyObject().apply { setRaw("description", "repeated structured candidate $i") }
+      val feature = NakshaFeature().apply { setRaw("configuration", value) }
+      repeat(4) {
+        builder.sample(feature)
+        disabled.sample(feature)
+        emptyBook.sample(feature)
+      }
+    }
+    val book = builder.build()
+    assertEquals(140, book.length)
+    assertTrue(book.memberValues.all(JbValueMatch::isStructured))
+    assertEquals(0, disabled.build().length)
+    assertEquals(0, emptyBook.build().length)
+    assertEquals(16, JbBookBuilderConfig(bookLimit = 64).maxStructuredSlots)
+  }
+
+  @Test
   fun boundedSamplingKeepsHotValuesAcrossManyUniqueCandidates() {
-    val sampler = JbBookBuilder(8, 3)
+    val sampler = JbBookBuilder(JbBookBuilderConfig(candidateLimit = 8, bookLimit = 3))
     for (i in 0 until 500) {
       sampler.sample(NakshaFeature((i + 1).toString()).apply {
         setRaw("noise", "varied content that appears only once $i")
@@ -46,7 +101,7 @@ class JbBookBuilderTest {
 
   @Test
   fun equalFrequencyFavorsWholeLongStringOverShortWords() {
-    val sampler = JbBookBuilder(bookLimit = 1)
+    val sampler = JbBookBuilder(JbBookBuilderConfig(bookLimit = 1))
     repeat(8) {
       sampler.sample(NakshaFeature().apply {
         setRaw("full", "foo bar green blue")
@@ -58,9 +113,10 @@ class JbBookBuilderTest {
 
   @Test
   fun optionalStructuredTrainingMergesAndRoundTripsRepeatedSmallStructures() {
-    val left = JbBookBuilder(bookLimit = 64, sampleStructures = true)
-    val right = JbBookBuilder(bookLimit = 64, sampleStructures = true)
-    val limited = JbBookBuilder(bookLimit = 64, sampleStructures = true, maxStructuredSlots = 1)
+    val config = JbBookBuilderConfig(bookLimit = 64, sampleStructures = true)
+    val left = JbBookBuilder(config)
+    val right = JbBookBuilder(config)
+    val limited = JbBookBuilder(config.copy(maxStructuredSlots = 1))
     val names = AnyList().apply { add("green traffic light"); add("keep-overhead-clear") }
     val objectValue = AnyObject().apply { setRaw("indication", "signal at the junction"); setRaw("laneCount", 3) }
     repeat(20) { i ->
@@ -85,7 +141,7 @@ class JbBookBuilderTest {
   @Test
   fun optionalPrefixTrainingCompressesUnseenValuesWithoutChangingTheirText() {
     val whole = JbBookBuilder()
-    val prefixes = JbBookBuilder(sampleStringPrefixes = true)
+    val prefixes = JbBookBuilder(JbBookBuilderConfig(sampleStringPrefixes = true))
     val prefix = "urn:example:transport"
     for (suffix in listOf("First", "Second", "Third", "Fourth")) {
       val feature = NakshaFeature().apply { setRaw("testValue", "$prefix:$suffix") }

@@ -14,34 +14,21 @@ import kotlin.jvm.JvmStatic
 @Suppress("OPT_IN_USAGE")
 @JsExport
 class JbBookBuilder @JvmOverloads constructor(
-  private val candidateLimit: Int = 32768,
-  private val bookLimit: Int = 4096,
-  private val maxStringLength: Int = 2048,
-  private val maxNodesPerSample: Int = 100000,
-  private val sampleStringPrefixes: Boolean = false,
-  private val sampleStructures: Boolean = false,
-  private val maxStructuredSlots: Int = 128,
+  val config: JbBookBuilderConfig = JbBookBuilderConfig.DEFAULT,
 ) {
   private class Candidate(val bytes: Int, var count: Long)
   private class StructuredCandidate(val hash: Int, val value: Any, val bytes: Int, var count: Long)
 
   private val strings = HashMap<String, Candidate>()
   private val structures = LinkedHashMap<Int, MutableList<StructuredCandidate>>()
-  private val structureCandidateLimit = minOf(candidateLimit, 1024)
   private var structureCount = 0
   private var remaining = 0
 
-  init {
-    if (candidateLimit !in 1..1_000_000 || bookLimit !in 1..candidateLimit || maxStringLength < 3 ||
-      maxNodesPerSample < 1 || maxStructuredSlots !in 0..128) {
-      throw illegalArg("Invalid global-book sampling limits")
-    }
-  }
-
   /** Count keys, exact string values and optional colon-delimited prefixes, with bounded traversal. @since 3.0 */
   fun sample(feature: NakshaFeature) {
-    remaining = maxNodesPerSample
-    visit(feature, 0, sampleStructures && maxStructuredSlots > 0)
+    if (config.bookLimit == 0) return
+    remaining = config.maxNodesPerSample
+    visit(feature, 0, config.sampleStructures && config.maxStructuredSlots > 0 && config.structuredCandidateLimit > 0)
   }
 
   private fun visit(value: Any?, depth: Int, structuresAllowed: Boolean) {
@@ -57,7 +44,7 @@ class JbBookBuilder @JvmOverloads constructor(
     when (value) {
       is String -> {
         // Distinct spellings sharing a prefix are useful; repeated whole values favor exact slots.
-        val samplePrefixes = sampleStringPrefixes && value.length in 6..maxStringLength && value !in strings
+        val samplePrefixes = config.sampleStringPrefixes && config.candidateLimit > 0 && value.length in 6..config.maxStringLength && value !in strings
         record(value, 1L)
         if (samplePrefixes) recordPrefixes(value)
       }
@@ -88,7 +75,7 @@ class JbBookBuilder @JvmOverloads constructor(
     val copy = JbBook.copyValue(value, 0) ?: return
     bucket.add(StructuredCandidate(hash, copy, bytes, occurrences))
     structureCount++
-    if (structureCount > structureCandidateLimit + maxOf(1, structureCandidateLimit / 4)) pruneStructures()
+    if (shouldPrune(structureCount, config.structuredCandidateLimit)) pruneStructures()
   }
 
   private fun rankedStructures(): List<StructuredCandidate> = structures.values.flatten().sortedWith(
@@ -96,7 +83,7 @@ class JbBookBuilder @JvmOverloads constructor(
 
   private fun pruneStructures() {
     val ranked = rankedStructures()
-    for (i in structureCandidateLimit until ranked.size) {
+    for (i in config.structuredCandidateLimit until ranked.size) {
       val candidate = ranked[i]
       val bucket = structures.getValue(candidate.hash)
       bucket.remove(candidate)
@@ -123,14 +110,15 @@ class JbBookBuilder @JvmOverloads constructor(
   }
 
   private fun record(text: String, occurrences: Long) {
-    if (text.length !in 3..maxStringLength || JbConstStrings.indexOf(text) >= 0) return
+    val candidateLimit = config.candidateLimit
+    if (candidateLimit == 0 || text.length !in 3..config.maxStringLength || JbConstStrings.indexOf(text) >= 0) return
     val candidate = strings[text]
     if (candidate != null) {
       candidate.count = if (Long.MAX_VALUE - candidate.count < occurrences) Long.MAX_VALUE else candidate.count + occurrences
       return
     }
     strings[text] = Candidate(literalSize(text), occurrences)
-    if (strings.size > candidateLimit + maxOf(1, candidateLimit / 4)) prune()
+    if (shouldPrune(strings.size, candidateLimit)) prune()
   }
 
   private fun ranked(): List<String> = strings.keys.sortedWith(compareByDescending<String> { key ->
@@ -140,16 +128,17 @@ class JbBookBuilder @JvmOverloads constructor(
 
   private fun prune() {
     val list = ranked()
-    for (i in candidateLimit until list.size) strings.remove(list[i])
+    for (i in config.candidateLimit until list.size) strings.remove(list[i])
   }
 
   /** Build a book in estimated savings order; earlier slots have shorter references. @since 3.0 */
   fun build(): NakshaBook = NakshaBook().apply {
     featureType = NakshaBook.FEATURE_TYPE
     val values = memberValues
+    val bookLimit = config.bookLimit
     val structured = if (structureCount == 0) emptyList() else rankedStructures()
       .filter { it.count >= 3 && (it.bytes / 2 - 3) * it.count.toDouble() > it.bytes }
-      .take(minOf(bookLimit / 4, maxStructuredSlots))
+      .take(minOf(bookLimit, config.maxStructuredSlots))
     val stringLimit = bookLimit - structured.size
     for (key in ranked()) {
       val index = values.size
@@ -158,7 +147,8 @@ class JbBookBuilder @JvmOverloads constructor(
         index < 16 -> 1
         index < 256 -> 2
         index < 65536 -> 3
-        else -> 4
+        index <= JB2_MASK_24_LOW -> 4
+        else -> 5
       }
       val candidate = strings.getValue(key)
       if ((candidate.bytes - refBytes) * candidate.count.toDouble() > candidate.bytes) values.add(key)
@@ -167,17 +157,15 @@ class JbBookBuilder @JvmOverloads constructor(
   }
 
   companion object {
-    /** Merge independent worker summaries without modifying the inputs. Pruned candidates cannot be recovered. @since 3.0 */
+    // Subtract rather than adding the slack to the limit, which could overflow at large configured budgets.
+    internal fun shouldPrune(size: Int, limit: Int): Boolean = size - limit > maxOf(1, limit / 4)
+
+    /** Merge builders that share the same configuration instance, without modifying either input. Pruned candidates cannot be recovered. @since 3.0 */
     @JvmStatic
     @JsStatic
     fun merge(a: JbBookBuilder, b: JbBookBuilder): JbBookBuilder {
-      if (a.candidateLimit != b.candidateLimit || a.bookLimit != b.bookLimit || a.maxStringLength != b.maxStringLength ||
-        a.maxNodesPerSample != b.maxNodesPerSample || a.sampleStringPrefixes != b.sampleStringPrefixes ||
-        a.sampleStructures != b.sampleStructures || a.maxStructuredSlots != b.maxStructuredSlots) {
-        throw illegalArg("Global-book sampling settings differ")
-      }
-      val result = JbBookBuilder(a.candidateLimit, a.bookLimit, a.maxStringLength, a.maxNodesPerSample,
-        a.sampleStringPrefixes, a.sampleStructures, a.maxStructuredSlots)
+      if (a.config !== b.config) throw illegalArg("Global-book builders must share the same configuration instance")
+      val result = JbBookBuilder(a.config)
       for (key in a.ranked()) result.record(key, a.strings.getValue(key).count)
       for (key in b.ranked()) result.record(key, b.strings.getValue(key).count)
       result.prune()

@@ -298,6 +298,7 @@ open class JbDecoder(var globalBook: IBook? = null, var membersBook: IBook? = nu
     }
 
     private fun structSize(at: Int): Int {
+        if ((leadIn(at) and JB2_STRUCT_TYPE_MASK) == JB2_STRUCT_RESERVED_MAP) throw illegalState("JBON2 structure tag 1 is reserved at offset $at")
         val header = structHeaderSize(at)
         val remaining = view.end - at
         if (remaining < header) throw illegalState("Truncated JBON2 structure header at offset $at")
@@ -468,14 +469,12 @@ open class JbDecoder(var globalBook: IBook? = null, var membersBook: IBook? = nu
                 }
                 list
             }
-            JB2_STRUCT_OBJECT, JB2_STRUCT_MAP, JB2_STRUCT_TAG_MAP -> {
+            JB2_STRUCT_OBJECT, JB2_STRUCT_TAG_MAP -> {
                 val obj = AnyObject()
                 var p = contentStart
                 while (p < contentEnd) {
                     val valueAt = nextWithin(p, contentEnd)
-                    val rawKey = decodeValueAt(p)
-                    val key = if (type == JB2_STRUCT_MAP) rawKey?.toString() ?: "null"
-                        else rawKey as? String ?: throw illegalState("JBON2 object key is not a string at offset $p")
+                    val key = decodeValueAt(p) as? String ?: throw illegalState("JBON2 object key is not a string at offset $p")
                     p = valueAt
                     val next = nextWithin(p, contentEnd)
                     obj[key] = decodeValueAt(p)

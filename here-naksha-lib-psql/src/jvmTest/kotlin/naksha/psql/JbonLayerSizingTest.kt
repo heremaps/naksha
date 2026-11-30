@@ -8,6 +8,7 @@ import naksha.base.PlatformMap
 import naksha.base.proxy
 import naksha.geo.GeoUtil
 import naksha.jbon.JbBookBuilder
+import naksha.jbon.JbBookBuilderConfig
 import naksha.jbon.JbEncoder
 import naksha.jbon.MemberMapBuilder
 import naksha.model.objects.NakshaFeature
@@ -109,8 +110,8 @@ class JbonLayerSizingTest {
 
   private fun train(training: List<Source>, profile: Profile): naksha.jbon.JbBook? {
     if (profile.slots == 0) return null
-    val builder = JbBookBuilder(bookLimit = profile.slots, sampleStringPrefixes = true, sampleStructures = profile.structures,
-      maxStructuredSlots = profile.maxStructuredSlots)
+    val builder = JbBookBuilder(JbBookBuilderConfig(bookLimit = profile.slots, sampleStringPrefixes = true,
+      sampleStructures = profile.structures, maxStructuredSlots = profile.maxStructuredSlots))
     for (row in training) builder.sample(row.feature)
     return builder.build().apply { id = "layer-sizing-book" }.snapshot(Id(1L))
   }

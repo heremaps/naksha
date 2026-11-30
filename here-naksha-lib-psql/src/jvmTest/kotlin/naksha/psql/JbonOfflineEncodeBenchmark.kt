@@ -8,6 +8,7 @@ import naksha.base.PlatformMap
 import naksha.base.proxy
 import naksha.geo.GeoUtil
 import naksha.jbon.JbBookBuilder
+import naksha.jbon.JbBookBuilderConfig
 import naksha.jbon.JbEncoder
 import naksha.jbon.MemberMapBuilder
 import naksha.model.Tuple
@@ -35,11 +36,11 @@ class JbonOfflineEncodeBenchmark {
     assertTrue(fixtures.size in 1..6)
     val slotLimit = System.getenv("NAKSHA_JBON_OFFLINE_STRUCTURE_SLOTS")?.toInt() ?: 128
     val seconds = System.getenv("NAKSHA_JBON_OFFLINE_SECONDS")?.toInt() ?: 2
-    assertTrue(slotLimit in 1..128 && seconds in 1..15)
+    assertTrue(slotLimit >= 0 && seconds in 1..15)
     val policies = listOf(false, true).flatMap { match -> listOf(0, 1, 2, 4, 8).map { match to it } }
     for ((dataset, directory) in fixtures.withIndex()) {
-      val sampler = JbBookBuilder(bookLimit = 512, sampleStringPrefixes = true, sampleStructures = true,
-        maxStructuredSlots = slotLimit)
+      val sampler = JbBookBuilder(JbBookBuilderConfig(bookLimit = 512, sampleStringPrefixes = true, sampleStructures = true,
+        maxStructuredSlots = slotLimit))
       val trainingIds = HashSet<String>()
       for (line in fixture(directory.resolve("train.jsonl"))) {
         val feature = parse(line)

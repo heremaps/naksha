@@ -20,6 +20,7 @@ import naksha.base.PlatformMap
 import naksha.base.proxy
 import naksha.geo.GeoUtil
 import naksha.jbon.JbBookBuilder
+import naksha.jbon.JbBookBuilderConfig
 import naksha.jbon.JbDecoder
 import naksha.jbon.JbEncoder
 import naksha.jbon.JbGzipPolicy
@@ -61,7 +62,7 @@ class PgJbonIngestBenchmark {
     val samplePrefixes = System.getenv("NAKSHA_JBON_BENCHMARK_PREFIXES") == "true"
     val sampleStructures = System.getenv("NAKSHA_JBON_BENCHMARK_STRUCTURES") == "true"
     val structuredSlotsLimit = System.getenv("NAKSHA_JBON_BENCHMARK_STRUCTURE_SLOTS")?.toInt() ?: 128
-    assertTrue(structuredSlotsLimit in 0..128, "structured slot limit must be 0–128")
+    assertTrue(structuredSlotsLimit >= 0, "structured slot limit must not be negative")
     val matchStructures = System.getenv("NAKSHA_JBON_BENCHMARK_MATCH_STRUCTURES") != "false"
     val featureLz4 = System.getenv("NAKSHA_JBON_BENCHMARK_FEATURE_LZ4") == "true"
     val clientLz4 = System.getenv("NAKSHA_JBON_BENCHMARK_CLIENT_LZ4")
@@ -103,8 +104,8 @@ class PgJbonIngestBenchmark {
         writer.commit()
       }
       for ((index, dataset) in datasets.withIndex()) {
-        val sampler = JbBookBuilder(bookLimit = 512, sampleStringPrefixes = samplePrefixes, sampleStructures = sampleStructures,
-          maxStructuredSlots = structuredSlotsLimit)
+        val sampler = JbBookBuilder(JbBookBuilderConfig(bookLimit = 512, sampleStringPrefixes = samplePrefixes,
+          sampleStructures = sampleStructures, maxStructuredSlots = structuredSlotsLimit))
         val train = fixture(dataset.resolve("train.jsonl"), rowLimit)
         val holdout = fixture(dataset.resolve("holdout.jsonl"), rowLimit)
         val trainIds = HashSet<String>()
