@@ -10,6 +10,9 @@ RUN useradd -rm -d /home/naksha -s /bin/bash -g root -G sudo -u 1001 naksha
 USER naksha
 WORKDIR /home/naksha
 
+# Trust Amazon RDS when the PostgreSQL JDBC driver verifies the server certificate.
+COPY --chown=naksha:root docker/rds-ca-bundle.pem /home/naksha/.postgresql/root.crt
+
 # Copy our artifacts into image
 COPY --chown=naksha:root here-naksha-app-service/build/libs/naksha-app-service-*.jar ./app/
 COPY --chown=naksha:root docker/cloud-config.json ./app/config/
