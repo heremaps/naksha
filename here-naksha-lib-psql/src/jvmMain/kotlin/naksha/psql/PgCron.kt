@@ -31,8 +31,8 @@ internal object PgCron {
           execute(conn, "SELECT pg_catalog.pg_advisory_xact_lock(1852531051, 1668444014)")
           execute(conn, "CREATE EXTENSION IF NOT EXISTS pg_cron")
           ownControlSchema(conn)
-          reconcile(conn, CLEANUP, target.cronDatabase, cleanupCommand())
-          reconcile(conn, PREFIX + target.oid, target.name, maintenanceCommand(target, storageId))
+          reconcile(conn, target.cronDatabase, CLEANUP, target.cronDatabase, cleanupCommand())
+          reconcile(conn, target.cronDatabase, PREFIX + target.oid, target.name, maintenanceCommand(target, storageId))
           conn.commit()
         } catch (failure: Throwable) {
           conn.rollback()
@@ -129,7 +129,7 @@ internal object PgCron {
     }
   }
 
-  private fun reconcile(conn: Connection, name: String, database: String, command: String) {
+  private fun reconcile(conn: Connection, cronDatabase: String, name: String, database: String, command: String) {
     var job: Long? = null
     conn.prepareStatement("SELECT jobid, schedule, command, database, active FROM cron.job WHERE jobname = ? AND username = current_user").use { query ->
       query.setString(1, name)
@@ -148,8 +148,11 @@ internal object PgCron {
       }
       return
     }
-    conn.prepareStatement("SELECT cron.schedule_in_database(?, ?, ?, ?)").use { query ->
-      query.setString(1, name); query.setString(2, SCHEDULE); query.setString(3, command); query.setString(4, database)
+    val sameDatabase = database == cronDatabase
+    val sql = if (sameDatabase) "SELECT cron.schedule(?, ?, ?)" else "SELECT cron.schedule_in_database(?, ?, ?, ?)"
+    conn.prepareStatement(sql).use { query ->
+      query.setString(1, name); query.setString(2, SCHEDULE); query.setString(3, command)
+      if (!sameDatabase) query.setString(4, database)
       query.execute()
     }
   }
