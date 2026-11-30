@@ -309,11 +309,17 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
 
     /** Write a 32-bit floating point number, using the tiny encoding for small whole numbers. */
     fun encodeFloat32(value: Float): Int {
-        val pos = end
         if (value >= -16.0 && value <= 15.0 && value == floor(value)) {
+            val pos = end
             writeInt8((JB2_CLASS_TINY or JB2_TINY_FLOAT or (value.toInt() and JB2_TINY_VALUE_MASK)).toByte())
             return pos
         }
+        return encodeFullFloat32(value)
+    }
+
+    /** Write an IEEE 754 Float32 without the compact encoding, which cannot represent negative zero. @since 3.0 */
+    internal fun encodeFullFloat32(value: Float): Int {
+        val pos = end
         writeInt8(JB2_FLOAT32.toByte())
         writeFloat32(value)
         return pos
@@ -972,6 +978,8 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
             val index = book.indexOfValue(if (book is JbBook) value else input)
             if (index >= 0) return encodeRef(index, JB2_REF_BOOK_GLOBAL)
         }
+        val numericOffset = encodePlatformNumber(value)
+        if (numericOffset >= 0) return numericOffset
         when (value) {
             null -> encodeNull()
             is Char -> encodeStringValue(value.toString())

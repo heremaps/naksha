@@ -692,7 +692,7 @@ For a persisted global book, the tuple-number (`tn`) carries `database_number` a
 
 **Open points for lossless Book JSON:** The [`@type` escape](#the-type-property) is specified, but the generic feature JSON path does not apply or interpret it. Clarify how a nonempty TagList should be distinguished from an Array when there is no member schema. Specify which integer, binary, tuple-number, and undefined representations must round-trip portably across runtimes, including how to distinguish a literal string from a typed value written as a string and a null slot from an undefined slot. The retired primitive-key Map tag is not supported.
 
-**Known implementation gap:** Kotlin/JS currently encodes some fractional JSON values as integers in the generic feature path (for example, `1.25` round-trips as `1`). This reproduces on Kotlin 2.4.10 and 2.4.21 in `JbBookJsonTest.featureJsonAndJbonRoundTripNestedValuesAndLiteralTypeProperties`. The generated JS uses the same `typeof value === "number"` check for the encoder's integer and floating-point branches, so the first integer branch handles the fractional value. The JVM test passes. This is not a normalization rule in the format.
+**JavaScript number encoding:** Kotlin/JS represents ordinary numeric types as the same JavaScript `Number` at runtime (see [KT-18177](https://youtrack.jetbrains.com/issue/KT-18177)). JBON2 therefore classifies JavaScript values explicitly: safe whole numbers use integer encodings, native `BigInt` values must fit signed Int64, and other numbers use floating-point encodings without narrowing away precision. Negative zero keeps its sign in JBON2, though ordinary JSON serialization does not preserve it. This cannot recover precision already lost by parsing an unsafe JSON number.
 
 ---
 
