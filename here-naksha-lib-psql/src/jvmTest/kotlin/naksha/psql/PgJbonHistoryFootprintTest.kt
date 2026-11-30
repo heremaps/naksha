@@ -9,6 +9,7 @@ import naksha.base.PlatformMap
 import naksha.base.Version
 import naksha.base.proxy
 import naksha.jbon.JbBookBuilder
+import naksha.jbon.JbBookBuilderConfig
 import naksha.jbon.JbGzipPolicy
 import naksha.model.Naksha
 import naksha.model.objects.IndexList
@@ -58,7 +59,7 @@ class PgJbonHistoryFootprintTest {
         writer.commit()
       }
       for ((dataset, directory) in fixtures.withIndex()) {
-        val sampler = JbBookBuilder(bookLimit = 512, sampleStringPrefixes = true, sampleStructures = true)
+        val sampler = JbBookBuilder(JbBookBuilderConfig(bookLimit = 512, sampleStringPrefixes = true, sampleStructures = true))
         for (line in fixture(directory.resolve("train.jsonl"), 1024)) sampler.sample(parse(line))
         val book = sampler.build().apply { id = "history-book-$dataset" }
         val source = fixture(directory.resolve("holdout.jsonl"), 1024)

@@ -6,6 +6,7 @@ import naksha.base.Platform
 import naksha.base.PlatformMap
 import naksha.base.proxy
 import naksha.jbon.JbBookBuilder
+import naksha.jbon.JbBookBuilderConfig
 import naksha.model.Naksha
 import naksha.model.objects.IndexList
 import naksha.model.objects.MemberList
@@ -55,7 +56,7 @@ class PgWriterEncodingBenchmarkTest {
       .filter { it.isDirectory }.sortedBy { it.name }
     assertTrue(fixtures.size in 1..8)
     for ((dataset, directory) in fixtures.withIndex()) {
-      val builder = JbBookBuilder(bookLimit = 512, sampleStringPrefixes = true, sampleStructures = true)
+      val builder = JbBookBuilder(JbBookBuilderConfig(bookLimit = 512, sampleStringPrefixes = true, sampleStructures = true))
       val training = HashSet<String>()
       for (line in fixture(directory.resolve("train.jsonl"))) {
         val feature = parse(line)

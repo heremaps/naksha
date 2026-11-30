@@ -163,7 +163,7 @@ internal const val JB2_STRUCT_SIZE32 = 0b0011_0000
 
 internal const val JB2_STRUCT_TYPE_MASK = 0b0000_1111
 internal const val JB2_STRUCT_ARRAY = 0 // 0000
-internal const val JB2_STRUCT_MAP = 1 // 0001
+internal const val JB2_STRUCT_RESERVED_MAP = 1 // Retired primitive-key Map tag; do not reuse.
 /**
  * TagList: a list of unique primitive values (booleans, numbers, strings). Value order is
  * significant, but must not have duplicates, null or undefined.

@@ -30,7 +30,6 @@ As the format name indicates, this format is object-oriented. All **JBON** data 
 - `Array` _(`List<Any?>`)_: A list of arbitrary _**units**_ with significant order _(changing the order creates a different array)_.
 - `TagList` _(`List<String>`)_: A list of unique non-null _**strings**_; the order of the elements is significant, and the list must not have duplicates, null or undefined.
 - `Object` _(`Map<String, Any?>`)_: A list of key-value pairs with all keys being unique non-null _**strings**_; the values can be any _**unit**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
-- `Map` _(`Map<Primitive, Any?>`)_: A list of key-value pairs with keys limited to be unique non-null _**primitives**_; values can be any _**unit**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
 - `TagMap` _(`Map<String, Primitive?>`)_: A list of key-value pairs with keys being unique non-null _**strings**_, and the values being any _**primitive**_. The order of the entries is not significant, therefore the encoder will optimize by sorting the entries by their keys.
 - `Book` _(`List<Any?>`)_: An addressable array of _**units**_ loaded into context, optionally with a parallel array of member names.
 - `TupleNumber`: The fixed-width identity of one immutable feature state. A Naksha row or `Tuple` is a storage concept, not a JBON2 structure.
@@ -70,7 +69,7 @@ Whenever data is sorted, the following sort order should be used:
 - Strings, are converted into their [UTF16 string], then sorted by their UTF-16 code-units, so that the sorting is compatible with JavaScript and Java.
   - This is not a locale-aware alphabetical sorting.
   - If a [UTF16 string] is part of the **JBON**, it is treated exactly like a string, except that no conversion is needed.
-- All collection and container structures (including [Array], [Map], [TagList], [Object], [TagMap], [Book], [TupleNumberArray], [TWKB], and [ByteArray]) sort after all primitives, by their [logical bytes]. [TupleNumber] retains its separately specified sort order.
+- All collection and container structures (including [Array], [TagList], [Object], [TagMap], [Book], [TupleNumberArray], [TWKB], and [ByteArray]) sort after all primitives, by their [logical bytes]. [TupleNumber] retains its separately specified sort order.
 
 Beware that [references] can't be sorted, they always behave exactly like the value to which they refer. So, when a reference to a [string] is given, the sorting is based on the value of the [string], not on the reference itself.
 
@@ -172,7 +171,7 @@ All _**units**_ start with a **lead-in** byte, which describes the actual type o
     - ss=2 / `10`: Size is **uint16**, 2 byte unsigned integer size
     - ss=3 / `11`: Size is **uint32**, 4 byte unsigned integer size
     - tttt= 0 / `11ss_0000`: [Array]
-    - tttt= 1 / `11ss_0001`: [Map]
+    - tttt= 1 / `11ss_0001`: reserved (retired primitive-key Map; MUST NOT be emitted or decoded)
     - tttt= 2 / `11ss_0010`: [TagList]
     - tttt= 3 / `11ss_0011`: [Object]
     - tttt= 4 / `11ss_0100`: [TagMap]
@@ -238,7 +237,7 @@ The types and values are:
 - `data:naksha/binary32,????????`: 32-bit floating points as hexadecimal binary.
 - `data:naksha/binary64,????????????????`: 64-bit floating points as hexadecimal binary.
 
-The value `null` exists in **JSON**. Boolean and numbers are part of the normal [JSON] specification, but at special places, i.e. when needed as keys. Another situation is a _JavaScript_ client, not being able to parse numbers `Number.MAX_SAFE_INTEGER` or `Number.MIN_SAFE_INTEGER` correctly _(so when `bigint` representation is needed)_, then the string encoding can be used _(`naksha/int64`)_.
+The value `null` exists in **JSON**. Boolean and numbers are part of the normal [JSON] specification. For integers outside the safe JavaScript range (below `Number.MIN_SAFE_INTEGER` or above `Number.MAX_SAFE_INTEGER`), the `naksha/int64` string encoding can be used in typed JSON.
 
 ## Indexable
 The following types are indexable:
@@ -497,7 +496,7 @@ If it is not empty, then the lowest four bit (`tttt`) encode the type of the str
 
 For the `Type` column in the following structure tables the maximum allowed type is used. The **lead-in** is always a single byte of type `byte` with the following size described as `int32`, encoded either as 1 byte, 2 byte or 4 byte unsigned integer in big-endian byte-order.
 
-When `ss=0` _(empty structure)_, the `byte_size` field is omitted; the total size of the structure is exactly 1 byte _(the **lead-in** only)_. All other fields shown in the structure tables below are likewise absent in the empty form. The `ss=00` _(empty form)_ is only meaningful for [Array], [Map], [TagList], [Object], [TagMap], and [TupleNumberArray] _(where it represents the empty collection)_. For [Book], [TupleNumber], [TWKB], [ByteArray], and [UTF16 String], the `ss=00` form is invalid; decoders **MUST** reject it as malformed, and encoders **MUST NOT** emit it.
+When `ss=0` _(empty structure)_, the `byte_size` field is omitted; the total size of the structure is exactly 1 byte _(the **lead-in** only)_. All other fields shown in the structure tables below are likewise absent in the empty form. The `ss=00` _(empty form)_ is only meaningful for [Array], [TagList], [Object], [TagMap], and [TupleNumberArray] _(where it represents the empty collection)_. For [Book], [TupleNumber], [TWKB], [ByteArray], and [UTF16 String], the `ss=00` form is invalid; decoders **MUST** reject it as malformed, and encoders **MUST NOT** emit it.
 
 All other values are variable encoded, for example `int` means any integer, `float` means any floating-point number. Therefore, an `int` with value `0` can be encoded as `int4`, the float `1.0` as `float4`. A question mark _(`?`)_ behind a type means that the value is nullable, so `null` can be stored instead of the actual value. If that is not the case, the value must not be `null`, nor a [reference] to `null` is allowed. Beware that all _**units**_ can always be replaced with a [reference] to relocate the _**unit**_ into a [book].
 
@@ -518,14 +517,6 @@ When any structure does have a property named `@type`, it is escaped by wrapping
 ```javascript
 var object = {
     "@type": ["naksha:object", 5]
-}
-```
-
-The same for example for a [map] would result in:
-
-```javascript
-var object = {
-    "@type": ["naksha:map", 5]
 }
 ```
 
@@ -552,37 +543,6 @@ The [JSON] serialization is as normal plain array:
 ```javascript
 var array = []
 ```
-
----
-
-### Map (1)
-A map is a key-value store with the **lead-in** byte being `11ss_0001`; with `ss` encoding the size of the size, as usual.
-
-| Name      | Type                      | Description                                                           |
-|-----------|---------------------------|-----------------------------------------------------------------------|
-| lead_in   | `byte`                    | The **lead-in** byte, `11ss_0001`.                                    |
-| byte_size | `int32`                   | The total size of the structure, including the **lead-in**, in bytes. |
-|           |                           |                                                                       |
-| entries   | ([primitive], [unit]?)... | The key-value pairs.                                                  |
-
-If `ss=00` _(**lead-in** is `1100_0001`)_, this implies an empty map _(`{"@type":"naksha:map"}`)_.
-
-The entries are encoded [sorted] by the key. The keys must not be `null`, `undefined` or duplicates.
-
-#### Logical Bytes
-The [logical bytes] of the map are created by adding the **lead-in** `1111_0001`, followed by the byte-size as 32-bit BE integer, followed by all entries [sorted] ascending _(note that units are anyway encoded ordered)_.
-
-#### JSON
-The [JSON] serialization is as object with special type property:
-
-```javascript
-var map = {
-  "@type": "naksha:map",
-  "key": value
-}
-```
-
-For the keys, the [primitive-stringification] is used, if needed.
 
 ---
 
@@ -614,7 +574,7 @@ var tagList = [
 ```
 
 ### Object (3)
-An object is a special [map] that only allows strings as keys. The **lead-in** byte is `11ss_0011`; with `ss` encoding the size of the size, as usual. All keys must be [strings].
+An object is a key-value store with [string] keys. The **lead-in** byte is `11ss_0011`; with `ss` encoding the size of the size, as usual.
 
 | Name      | Type                  | Description                                                           |
 |-----------|-----------------------|-----------------------------------------------------------------------|
@@ -727,6 +687,12 @@ var book = {
 ```
 
 For a persisted global book, the tuple-number (`tn`) carries `database_number` and `feature_number`, using the fixed catalog and collection of `naksha~admin` / `naksha~books` and CREATE version `4`. An anonymous standalone Book has no `tn`, `database_id`, or `feature_id`.
+
+**Current implementation:** JSON for a `NakshaBook` feature and the typed Book JSON above are not interchangeable. The feature path can round-trip JSON-native `memberValues` and optional `memberNames` in slot order and rebuild an identified `JbBook` with the feature ID and an explicit destination database. Materializing a feature from a `JbBook` does not carry its stored tuple identity. The generic JSON parser does not interpret JBON JSON type markers inside book slots; use JBON2 binary where preserving extended types is required and supported by the binary codec.
+
+**Open points for lossless Book JSON:** The [`@type` escape](#the-type-property) is specified, but the generic feature JSON path does not apply or interpret it. Clarify how a nonempty TagList should be distinguished from an Array when there is no member schema. Specify which integer, binary, tuple-number, and undefined representations must round-trip portably across runtimes, including how to distinguish a literal string from a typed value written as a string and a null slot from an undefined slot. The retired primitive-key Map tag is not supported.
+
+**Known implementation gap:** Kotlin/JS currently encodes some fractional JSON values as integers in the generic feature path (for example, `1.25` round-trips as `1`). This reproduces on Kotlin 2.4.10 and 2.4.21 in `JbBookJsonTest.featureJsonAndJbonRoundTripNestedValuesAndLiteralTypeProperties`. The generated JS uses the same `typeof value === "number"` check for the encoder's integer and floating-point branches, so the first integer branch handles the fractional value. The JVM test passes. This is not a normalization rule in the format.
 
 ---
 
@@ -1649,8 +1615,6 @@ The following changes are introduced in version 2 of this specification, compare
 [Array]: #array-0
 [array]: #array-0
 [arrays]: #array-0
-[Map]: #map-1
-[map]: #map-1
 [maps]: #map-1
 [TagList]: #set-2
 [set]: #set-2
