@@ -236,5 +236,58 @@ class PgGlobalBookTest {
         jdbc.rollback()
       }
     }
+
+    val unusedId = "unused-default-book-feature"
+    reread.newSession(options, false).use { writer ->
+      assertEquals(replacementId.number, writer.getDefaultBookOf(catalogNumber, collectionNumber)?.featureNumber)
+      val result = writer.executeWrite(WriteRequest().add(Write().createFeature(collection,
+        NakshaFeature(unusedId).apply { setRaw("message", "an unrelated literal") })))
+      val unused = assertNotNull(assertIs<SuccessResponse>(result).featureTupleList[0]?.tuple)
+      assertNull(unused.globalBookTn)
+      assertNull(unused.globalBook)
+      writer.commit()
+
+      val definition = assertNotNull(writer.getCollectionByNumber(catalog, collectionNumber)).copy<NakshaCollection>(recursive = true)
+      definition.defaultGlobalBookId = null
+      assertIs<SuccessResponse>(writer.executeWrite(WriteRequest().add(Write().updateCollection(definition, atomic = true))))
+      writer.commit()
+      assertNull(writer.getDefaultBookOf(catalogNumber, collectionNumber))
+      val cleared = writer.executeWrite(WriteRequest().add(Write().createFeature(definition,
+        NakshaFeature("after-clear").apply { setRaw("message", replacementText) })))
+      assertNull(assertNotNull(assertIs<SuccessResponse>(cleared).featureTupleList[0]?.tuple).globalBookTn)
+      writer.commit()
+    }
+    val afterClear = PgStorage(config, false, false)
+    Naksha.cache.clear(storage)
+    afterClear.newSession(options, true).use { reader ->
+      assertNull(reader.getDefaultBookOf(catalogNumber, collectionNumber))
+      val oldRef = FeatureTuple(secondState)
+      reader.loadTuples(listOf(oldRef))
+      assertEquals(replacementText, assertNotNull(oldRef.tuple).decodeFeature(null).getRaw("message"))
+    }
+
+    val relation = "${Id(catalog.id).schemaName().quotedName}.${Id(collection.id).tableName().quotedName}"
+    DriverManager.getConnection(url).use { jdbc ->
+      jdbc.prepareStatement("SELECT gbfn FROM $relation WHERE id = ?").use { query ->
+        query.setString(1, unusedId)
+        query.executeQuery().use { rows ->
+          assertTrue(rows.next())
+          assertNull(rows.getObject(1), "An unused selected book must persist SQL NULL")
+        }
+      }
+      // Simulate a damaged dependency without updating or deleting an immutable book row.
+      jdbc.prepareStatement("UPDATE $relation SET gbfn = ? WHERE id = ?").use { update ->
+        update.setLong(1, 987654L)
+        update.setString(2, featureId)
+        assertEquals(1, update.executeUpdate())
+      }
+    }
+    val broken = PgStorage(config, false, false)
+    Naksha.cache.clear(storage)
+    // Test the decoder's error directly rather than the parallel scheduler's ExecutionException wrapper.
+    broken.newSession(options.copy(parallel = false), true).use { reader ->
+      val error = assertFailsWith<NakshaException> { reader.loadTuples(listOf(FeatureTuple(state))) }
+      assertTrue(error.message.orEmpty().contains("missing global book 987654"))
+    }
   }
 }

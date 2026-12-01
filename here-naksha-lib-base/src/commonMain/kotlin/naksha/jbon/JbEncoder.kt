@@ -1,6 +1,7 @@
 package naksha.jbon
 
 import naksha.base.Platform.PlatformCompanion.UNDEFINED
+import naksha.base.Platform.PlatformCompanion.isNil
 import naksha.base.PlatformListApi.PlatformListApiCompanion.array_get
 import naksha.base.PlatformListApi.PlatformListApiCompanion.array_get_length
 import naksha.base.PlatformMapApi.PlatformMapApiCompanion.map_iterator
@@ -90,16 +91,31 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
         /** Encode a prepared feature without re-extracting row metadata. @since 3.0 */
         @JvmStatic
         @JsStatic
+        @Suppress("DEPRECATION") // Copy only the affected path when a prepared but unused book must be omitted.
         fun encode(feature: AnyObject, encoding: JbEncoding): Tuple {
-            val bytes = JbEncoder(encoding.globalBook).apply { enableStructuredReferences = encoding.enableStructuredReferences }
+            val encoder = JbEncoder(encoding.globalBook).apply { enableStructuredReferences = encoding.enableStructuredReferences }
                 .withMemberReferences(encoding.memberReferences, encoding.retainedMembers, encoding.memberSlots)
-                .buildTupleFromMap(feature)
+            var bytes = encoder.buildTupleFromMap(feature)
+            val usedBook = encoding.globalBook.takeIf { encoder.usedGlobalBook }
+            val bookPath = encoding.globalBookMemberPath
+            if (usedBook == null && bookPath != null && !isNil(feature.getPath(bookPath))) {
+                val withoutBook = Tuple.shallowCopy(feature, arrayOf(bookPath))
+                withoutBook.setPath(UNDEFINED, bookPath)
+                // Removing the projected metadata can make an enclosing Object eligible for a structured match.
+                // Do not introduce a dependency on this second pass.
+                encoder.global = null
+                bytes = encoder.buildTupleFromMap(withoutBook)
+            }
             val policy = encoding.gzipPolicy
             val payload = if (encoding.gzip && bytes.size >= policy.minBytes) {
                 val compressed = Platform.gzipDeflateAtLevel(bytes, policy.level)
                 if (compressed.size < bytes.size) compressed else bytes
             } else bytes
-            return Tuple(payload, encoding.membersBook, encoding.globalBook, encoding.rowData)
+            val rowData = encoding.rowData?.let { row ->
+                val number = usedBook?.featureNumber
+                if (row.globalBookFeatureNumber == number) row else row.copy(globalBookFeatureNumber = number)
+            }
+            return Tuple(payload, encoding.membersBook, usedBook, rowData)
         }
 
         /** Prepare the supplied object in place. Null means no global book and no retain override. @since 3.0 */
@@ -135,6 +151,10 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
     private var localDictByIndex: ArrayList<String>? = null
     private var localDictNextIndex: Int = 0
     private var literalBookEncoding = false
+
+    /** Whether this payload emitted an ordinary or embedded global-book reference. Reset by [clear]. @since 3.0 */
+    var usedGlobalBook: Boolean = false
+        private set
 
     /** Enables optional string references. Member relocation is independent of this setting. @since 3.0 */
     var enableStringReferences = true
@@ -219,6 +239,7 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
      * @return The old [end].
      */
     open fun clear(): Int {
+        usedGlobalBook = false
         if (localDictNextIndex <= 4096) {
             localDictByName?.clear()
             localDictByIndex?.clear()
@@ -451,6 +472,7 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
                 writeInt32(index)
             }
         }
+        if (book == JB2_REF_BOOK_GLOBAL) usedGlobalBook = true
         return pos
     }
 
@@ -602,6 +624,7 @@ open class JbEncoder(var global: IBook? = null) : Binary() {
             setInt16(pos + 2, index.toShort())
             pos += 4
         }
+        if (book == JB2_REF_BOOK_GLOBAL) usedGlobalBook = true
         return pos
     }
 

@@ -189,7 +189,7 @@ All _**units**_ start with a **lead-in** byte, which describes the actual type o
 
 Technically, the **lead-in** byte can be decoded using one big switch statement with 256 cases (128 negative, 128 positive). The negatives are [String] and [Structures], while the positives include [primitives] and [references]. Ordinary references can target primitives, including strings. A [string] is a single primitive value even though its payload can contain multiple [UNICODE] code points.
 
-JBON values are immutable; updating a value requires producing new bytes. The storage's `next_version` is row metadata outside the feature payload. A decoder can skip a unit using its total size or, for a container, enter its payload by moving past the header.
+JBON values are immutable; updating a value requires producing new bytes. A decoder can skip a unit using its total size or, for a container, enter its payload by moving past the header.
 
 There is additionally to these **JBON** encoded values a way to define raw data, so data without **lead-in**. It is being documented using `byte` for a single real byte, `byte[]`, for a dynamic amount of byte, and `byte[{size}]` for a specified amount of bytes.
 
@@ -217,7 +217,7 @@ The _logical bytes_ can theoretically be parsed as normal **JBON**.
 ### Integers
 All integers referred to as `int` are variable encoded using `int4`, `int8`, `int16`, `int32` or `int64` encoding, whatever is the smallest encoding.
 
-Additionally, there are two special encodings being [uint56] and [uint24] for sizes. They are as well valid replacements for `int`, they offer the advantage of having a fixed byte-size, no matter of what value is encoded. The encoder can choose them to avoid byte-copy operations. Sometimes they are intentionally explicitly hinted to be used. One well-known case is the `next_version` of [tuple], because this value is modified inside the otherwise immutable [tuple]. It is one very special situation where they are really needed.
+Additionally, [uint56] and [uint24] are fixed-width integer encodings. An encoder can use them where a predictable encoded size is useful.
 
 ### Floats
 All floating-point numbers referred to as `float` are variable encoded using `float4`, `float8`, `float16`, `float32` or `float64` encoding, whatever is the smallest encoding.
@@ -664,7 +664,7 @@ All **JBON**'s have four books used for encoding and decoding, named `local`, `m
 | Book      | Description | References |
 |-----------|-------------|------------|
 | `local`   | The `local` book holds values used by local references in the encoded **JBON**. It is required only when such references are used. | to `members`, `global` or `const`. |
-| `members` | The `members` book holds values relocated into dedicated storage slots, such as indexed PostgreSQL columns. | to `global` or `const`. |
+| `members` | The `members` book supplies values provided by the caller in separate slots. | to `global` or `const`. |
 | `global`  | The `global` book is shared between multiple features. | to `const` only. |
 | `const`   | The `const` book is a virtual `memberValues` array of predefined strings. It has no encoded header or `memberNames`. Its reserved indices are not valid targets. | none. |
 
@@ -686,7 +686,7 @@ var book = {
 }
 ```
 
-For a persisted global book, the tuple-number (`tn`) carries `database_number` and `feature_number`, using the fixed catalog and collection of `naksha~admin` / `naksha~books` and CREATE version `4`. An anonymous standalone Book has no `tn`, `database_id`, or `feature_id`.
+For an identified book, the tuple-number (`tn`) carries `database_number` and `feature_number`. An anonymous standalone Book has no `tn`, `database_id`, or `feature_id`.
 
 **Current implementation:** JSON for a `NakshaBook` feature and the typed Book JSON above are not interchangeable. The feature path can round-trip JSON-native `memberValues` and optional `memberNames` in slot order and rebuild an identified `JbBook` with the feature ID and an explicit destination database. Materializing a feature from a `JbBook` does not carry its stored tuple identity. The generic JSON parser does not interpret JBON JSON type markers inside book slots; use JBON2 binary where preserving extended types is required and supported by the binary codec.
 
@@ -705,10 +705,10 @@ This form of encoding reduces the encoding size of multiple tuple-numbers greatl
 |-------------------|----------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | lead_in           | `byte`   | The **lead-in** byte, `11ss_0111`.                                                                                                                                                   |
 | byte_size         | `int32`  | The total size of the structure, including the **lead-in**, in bytes.                                                                                                                |
-| database_number   | [int]    | The shared database number of each [tuple] in the array; explicitly `undefined` if not shared.                                                                                       |
-| catalog_number    | [int]    | If `database_number` is `undefined`, this field is implicitly `undefined`; otherwise the shared catalog number of each [tuple] in the array; explicitly `undefined` if not shared.   |
-| collection_number | [int]    | If `catalog_number` is `undefined`, this field is implicitly `undefined`; otherwise the shared collection number of each [tuple] in the array; explicitly `undefined` if not shared. |
-| feature_number    | [int]    | If `collection_number` is `undefined`, this field is implicitly `undefined`; otherwise the shared feature number of each [tuple] in the array; explicitly `undefined` if not shared. |
+| database_number   | [int]    | Shared database number; explicitly `undefined` if not shared. |
+| catalog_number    | [int]    | If `database_number` is `undefined`, this field is implicitly `undefined`; otherwise the shared catalog number, or explicitly `undefined` if not shared. |
+| collection_number | [int]    | If `catalog_number` is `undefined`, this field is implicitly `undefined`; otherwise the shared collection number, or explicitly `undefined` if not shared. |
+| feature_number    | [int]    | If `collection_number` is `undefined`, this field is implicitly `undefined`; otherwise the shared feature number, or explicitly `undefined` if not shared. |
 |                   |          |                                                                                                                                                                                      |
 | entries           | `byte[]` | The actual tuple-numbers encoded as specified in the [Naksha data model Tuple-Number] section, except for the shared components.                                                     |
 If `ss=00` _(**lead-in** is `1100_0111`)_, the array is empty.
@@ -725,7 +725,7 @@ Therefore:
 - Inside `entries`, all components use fixed-width big-endian raw bytes _(no JBON lead-ins)_: `database_number` = 8 bytes, `catalog_number` = 4 bytes, `collection_number` = 4 bytes, `feature_number` = 8 bytes, `version` = 8 bytes. The per-entry totals above _(32, 24, 20, 16, 8)_ follow directly from these widths.
 - The value `null` in `database_number`, `catalog_number`, `collection_number`, or `feature_number` header fields has the same meaning as an explicit or implicit `undefined`; they both signal that the corresponding value, and all following, are `undefined`.
 
-So, if `database_number`, `catalog_number`, `collection_number` and `feature_number` are all shared, all [Tuple] are of the same _feature_, just in a different `version`. This happens for example when loading all states of a specific _feature_ from the database. This uses the least amount of space per entry, only 8 byte per entry.
+If `database_number`, `catalog_number`, `collection_number`, and `feature_number` are all shared, all tuple numbers identify states of the same feature. Only the version differs, so each entry takes eight bytes.
 
 The most common encoding will have `database_number`, `catalog_number` and `collection_number` shared, but `feature_number`, therefore encoding `feature_number` and `version` for each entry _(16 byte)_. This represents different _features_ from the same collection; happens i.e. as result of a query from a single collection.
 
@@ -773,52 +773,9 @@ When encoding for _JavaScript_ clients the 64-bit integers may have to be string
 
 ---
 
-### Naksha rows and feature payload
+### Tuple wrapper (reserved)
 
-A Naksha tuple is an in-memory row, not a JBON2 structure. In PostgreSQL its headerless `feature` payload is one [Object] followed by at most one anonymous local [Book]. The Object's total size (one byte for the empty form) determines where the optional Book starts. A reader **MUST** reject any other root, any non-local Book suffix, and extra bytes after the suffix. Members and global books are supplied separately, never appended to the feature payload. The storage may GZIP the whole payload; split the uncompressed payload at the Object boundary. An empty tombstone is a storage state, not an Object with missing bytes.
-
-When a tuple uses a `global` [book], that book **MUST** have an identified header and its `feature_number` **MUST** match the `global_book_fn` member.
-
-The `database_number` of the `global` [book] **MUST** match the `database_number` of the tuple, encoded in the `tn` member, storing the full qualified tuple-number of the tuple.
-
-The storage constructs the per-row `members` [book] from custom columns in the collection's canonical slot order. `fn`, `version`, `nv`, `gbfn`, `id`, and `feature` are separate columns, not custom slots. The decoder needs the corresponding books for any references present in the feature, not the collection layout itself.
-
-Some row fields have a pre-defined meaning:
-
-| Name             | Path   | Type          | Description                                                                                                                              |
-|------------------|--------|---------------|------------------------------------------------------------------------------------------------------------------------------------------|
-| `tn`             | `tn`   | [TupleNumber] | The [Tuple-Number] of this tuple.                                                                                                        |
-| `global_book_fn` | `gbfn` | [int]?        | The _optional_ feature-number of the `global` [book] needed to decode; `null` if no global book is needed.                               |
-| `next_version`   | `nv`   | [uint56]      | The next version of the tuple; if the tuple is in _HEAD_ state the value will be `9_007_199_254_740_991L`.                               |
-| `id`             | `id`   | [String]?     | The _optional_ identifier of this tuple; a string when the feature-number is negative; `null` when the feature-number is positive (≥ 0). |
-| ...              | ...    | [indexable]?  | All custom members appended starting here, types **MUST** be [indexable].                                                                |
-
-The row `id` identifies the feature. It is separate from `feature_id` in a standalone Book header. PostgreSQL stores `next_version` outside of the feature payload and can update it without rewriting the payload.
-
-`gbfn` is the feature number of a global book in the same database. The book is an ordinary `naksha.Book` feature in `naksha~admin` / `naksha~books`, at immutable CREATE version `4`. Its row identity identifies the book; its feature stores `memberValues` and optional `memberNames`. The collection's current default is only for new encodings; it must not change how an existing row is decoded.
-
-The `local` [book] is used by the **JBON** encoder to reuse values that occur multiple times in the actual `feature`, i.e. to deduplicate strings or objects. The same way the `global` [book] is used for cross tuple value deduplication. The `members` [book] is used by the application to relocate parts of the `feature` into dedicated storage slots. The `members` [book] **MUST** only contain _**units**_ that are [indexable].
-
-All members need to be specified within the collection definition, including an `index` from 0 to _n_ and a `path`. Deleting a member will just flag it as deleted, and in new encoded `members` [books] the corresponding slot **MUST** be set to `undefined`.
-
-#### Encoding
-The application prepares the row identity, relocated values and reference map before encoding. The root must remain an Object even when a global book provides some of its keys or child values.
-
-
-
-#### Decoding
-When reading a tuple, the application can directly access the tuple, avoiding the conversion of the tuple into a [GeoJSON] _feature_. Otherwise, it can ask the decoder to convert the tuple into a [GeoJSON] _feature_. This does not require the collection definition, because the _feature_ will have [reference] into the `members` [book] for those values that have been relocated from the `feature` into the `members` [book] using a path-definition. However, the decoder needs the `global` and `members` [books].
-
-#### Replication
-The design allows replicas to re-encode features. Assuming the replica wants to index additional properties of the _feature_, it can convert a tuple into a [GeoJSON] _feature_ and then use the automatic conversion of `lib-data` to convert this _feature_ into another tuple with more _(or fewer)_ `members`. The _feature_ will still have the same hash, but be encoded differently, maybe even using a special `global` [book] to improve compression. The tuple does have the same tuple-number, and it will be logically the same.
-
-#### Logical Bytes
-The logical bytes of the feature are the [logical bytes] of the resolved Object. Storage row metadata and the local Book suffix are not additional feature values.
-
-#### JSON
-Tuples are exposed as normal [GeoJSON] features with the additional properties `tn`, a string encoding the [tuple-number] of the _feature_, and _(optionally)_ the `nv`, storing the next version. This is only done, when the feature comes from _HISTORY_, for _HEAD_ features `nv` is not exposed. Therefore, a feature without `nv` has by definition _HEAD_ as next-version. They do not need any [books], because they are always fully decoded.
-
-**Note**: If the `id` is `null` in the **JBON**, the JSON `id` is derived as the decimal string of the feature-number.
+No JBON2 structure tag is assigned to a tuple wrapper. Tag 8 is the distinct [TupleNumber] value. See the [PostgreSQL storage contract](../../here-naksha-lib-psql/README.md#jbon2-feature-storage) for Naksha rows.
 
 ---
 
@@ -1631,8 +1588,6 @@ The following changes are introduced in version 2 of this specification, compare
 [tuple number array]: #tuplenumberarray-7
 [tuple-number array]: #tuplenumberarray-7
 [tuple-number-array]: #tuplenumberarray-7
-[Tuple]: #naksha-rows-and-feature-payload
-[tuple]: #naksha-rows-and-feature-payload
 [tuples]: #naksha-rows-and-feature-payload
 [TWKB]: #twkb-9
 [twkb]: #twkb-9

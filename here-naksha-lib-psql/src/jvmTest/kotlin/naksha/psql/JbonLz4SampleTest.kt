@@ -1,5 +1,6 @@
 package naksha.psql
 
+import com.fasterxml.jackson.databind.ObjectMapper
 import java.io.File
 import java.sql.DriverManager
 import naksha.base.AnyObject
@@ -33,6 +34,7 @@ class JbonLz4SampleTest {
     val plain = JbEncoder2().apply { enableStringReferences = false; enableStructuredReferences = false }
     val withBook = JbEncoder2(book)
     val decoder = JbDecoder2(globalBook = book)
+    val json = ObjectMapper()
     var plainNs = 0L
     var bookNs = 0L
     var decodeNs = 0L
@@ -82,7 +84,8 @@ class JbonLz4SampleTest {
             start = System.nanoTime()
             val decoded = decoder.mapBytes(b).toAnyObject()
             decodeNs += System.nanoTime() - start
-            assertTrue(Platform.toJSON(feature) == Platform.toJSON(decoded), "round-trip mismatch at holdout row $index")
+            // JSON objects are unordered; Jackson's tree equality still checks array element order.
+            assertTrue(json.readTree(Platform.toJSON(feature)) == json.readTree(Platform.toJSON(decoded)), "round-trip mismatch at holdout row $index")
             start = System.nanoTime()
             decoder.mapBytes(Platform.gzipInflate(zipped)).toAnyObject()
             inflatedDecodeNs += System.nanoTime() - start

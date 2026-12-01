@@ -513,7 +513,8 @@ data class Tuple @JvmOverloads constructor(
                 retainedMembers = retainedCustom?.let(::RetainedMembers),
                 rowData = TupleRowData(newTn, id.text, globalBookFeatureNumber = globalBookTn?.featureNumber),
                 memberSlots = if (compiledLayout != null) slots else null,
-                enableStructuredReferences = enableStructuredReferences, gzipPolicy = gzipPolicy))
+                 enableStructuredReferences = enableStructuredReferences, gzipPolicy = gzipPolicy,
+                 globalBookMemberPath = globalBookFnPath.takeIf { globalBook != null }))
         }
 
         private fun sameRetainedValue(original: Any, extracted: Any?): Boolean {
@@ -975,7 +976,7 @@ data class Tuple @JvmOverloads constructor(
         StandardMembers.NEXT_VERSION -> if (rowData != null) nextVersion else membersBook[member.name]
         StandardMembers.ID -> rowData?.let { it.textId ?: it.tn.featureNumber.takeIf { number -> number >= 0L }?.toString() }
             ?: membersBook[member.name]
-        StandardMembers.GLOBAL_BOOK_FN -> rowData?.globalBookFeatureNumber ?: membersBook[member.name]
+        StandardMembers.GLOBAL_BOOK_FN -> if (rowData != null) rowData.globalBookFeatureNumber else membersBook[member.name]
         StandardMembers.FEATURE_BYTES -> if (rowData != null) featureBytes else membersBook[member.name]
         else -> membersBook[member.name]
     }
