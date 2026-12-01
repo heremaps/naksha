@@ -28,7 +28,7 @@ data class JbBookBuilderConfig @JvmOverloads constructor(
    */
   val maxNodesPerSample: Int = 100000,
   /** Also collect colon-delimited prefixes from eligible string values. They compete for the same candidate and book slots as whole strings, and scanning for them adds training work. */
-  val sampleStringPrefixes: Boolean = false,
+  val sampleStringPrefixes: Boolean = true,
   /**
    * Also collect small, exactly repeated objects and arrays, excluding the feature root and its geometry subtree. This adds fingerprinting, comparisons, and candidate copies. Training uses the encoder's matching bounds (up to two container levels and 12 children per container), accepts estimates of 12–512 bytes, and keeps at most 16 distinct candidates per fingerprint to bound collision work. This switch does not enable or disable runtime matching.
    */

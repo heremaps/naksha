@@ -158,7 +158,7 @@ class PgCronIntegrationTest {
     maintenanceSslMode = "disable"
   }
 
-  private fun targetUrl(base: PgInstanceConfig, name: String): String = base.copy<PgInstanceConfig>().withDb(name).toString().replace("ssl=true", "ssl=false")
+  private fun targetUrl(base: PgInstanceConfig, name: String): String = base.copy<PgInstanceConfig>().withDb(name).toJdbcUri(true).replace("ssl=true", "ssl=false")
 
   private fun write(storage: PgStorage, request: WriteRequest) {
     storage.newWriteSession(Naksha.useAdminOptions()).use { session ->

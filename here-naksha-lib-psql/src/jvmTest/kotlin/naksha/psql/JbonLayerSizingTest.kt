@@ -33,6 +33,9 @@ class JbonLayerSizingTest {
     assertTrue(fixtures.size in 1..96)
     val profiles = arrayListOf(Profile("none", 0, false), Profile("strings512", 512, false),
       Profile("structures512", 512, true), Profile("structures4096", 4096, true))
+    if (System.getenv("NAKSHA_JBON_LAYER_DEFAULT_PROFILE") == "true") {
+      profiles.add(Profile("builderDefault", JbBookBuilderConfig.DEFAULT.bookLimit, JbBookBuilderConfig.DEFAULT.sampleStructures))
+    }
     if (System.getenv("NAKSHA_JBON_LAYER_EXTENDED_PROFILES") == "true") {
       profiles.add(Profile("strings4096", 4096, false))
       profiles.add(Profile("structures16", 512, true, maxStructuredSlots = 16))
@@ -75,7 +78,7 @@ class JbonLayerSizingTest {
           if (twkb == null && row.feature.geometry != null) geometriesMissing++
           geometry += twkb?.size ?: 0
           hashedId += if (tuple.tupleNumber.featureNumber < 0L) tuple.id.text.encodeToByteArray().size else 0
-          fixed += if (book == null) 24 else 32 // fn, version, nv; plus a non-null gbfn when configured.
+          fixed += if (tuple.globalBookTn == null) 24 else 32 // fn, version, nv; plus gbfn only when referenced.
           plain += raw.size
           start = System.nanoTime()
           val standard = if (raw.size >= 128) Platform.gzipDeflate(raw) else raw
@@ -110,8 +113,9 @@ class JbonLayerSizingTest {
 
   private fun train(training: List<Source>, profile: Profile): naksha.jbon.JbBook? {
     if (profile.slots == 0) return null
-    val builder = JbBookBuilder(JbBookBuilderConfig(bookLimit = profile.slots, sampleStringPrefixes = true,
-      sampleStructures = profile.structures, maxStructuredSlots = profile.maxStructuredSlots))
+    val builder = if (profile.name == "builderDefault") JbBookBuilder() else JbBookBuilder(JbBookBuilderConfig(
+      bookLimit = profile.slots, sampleStringPrefixes = true, sampleStructures = profile.structures,
+      maxStructuredSlots = profile.maxStructuredSlots))
     for (row in training) builder.sample(row.feature)
     return builder.build().apply { id = "layer-sizing-book" }.snapshot(Id(1L))
   }

@@ -207,8 +207,10 @@ class PgJbonIngestBenchmark {
               tupleNs += encodeNs
               assertEquals(tuples.size, result.size)
               var batchPayloadBytes = 0L
-              for (tuple in result) {
-                assertEquals(expectedBook, tuple.globalBookTn?.featureNumber)
+               for ((i, tuple) in result.withIndex()) {
+                 val dependency = tuples[i].tuple.globalBookTn?.featureNumber
+                 if (dependency != null) assertEquals(expectedBook, dependency)
+                 assertEquals(dependency, tuple.globalBookTn?.featureNumber)
                 batchPayloadBytes += tuple.featureBytes.size
               }
               maxBatchPayloadBytes = maxOf(maxBatchPayloadBytes, batchPayloadBytes)
@@ -455,7 +457,7 @@ class PgJbonIngestBenchmark {
       reader.loadTuples(result, 0, result.size)
       for (reference in result) {
         val tuple = assertNotNull(reference?.tuple)
-        assertEquals(bookNumber, tuple.globalBookTn?.featureNumber)
+        tuple.globalBookTn?.let { assertEquals(bookNumber, it.featureNumber) }
         val raw = unwrapClientLz4(tuple.featureBytes)
         val readable = if (raw === tuple.featureBytes) tuple else tuple.copy(featureBytes = raw)
         decodedIds.add(readable.decodeFeature(null).id)

@@ -94,7 +94,9 @@ class PgJbonHistoryFootprintTest {
               ns += System.nanoTime() - start
               val list = assertIs<SuccessResponse>(result, "$result").featureTupleList
               assertEquals(batch.size, list.size)
-              assertEquals(Id(book.id).number, assertNotNull(list[0]?.tuple).globalBookTn?.featureNumber)
+              for (resultTuple in list) {
+                assertNotNull(resultTuple?.tuple).globalBookTn?.let { assertEquals(Id(book.id).number, it.featureNumber) }
+              }
             }
           }
           report(jdbc, dataset, generation, relation, source.size, ns)

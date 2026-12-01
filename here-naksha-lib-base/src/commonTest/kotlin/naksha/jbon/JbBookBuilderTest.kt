@@ -140,8 +140,8 @@ class JbBookBuilderTest {
 
   @Test
   fun optionalPrefixTrainingCompressesUnseenValuesWithoutChangingTheirText() {
-    val whole = JbBookBuilder()
-    val prefixes = JbBookBuilder(JbBookBuilderConfig(sampleStringPrefixes = true))
+    val whole = JbBookBuilder(JbBookBuilderConfig.DEFAULT.copy(sampleStringPrefixes = false))
+    val prefixes = JbBookBuilder()
     val prefix = "urn:example:transport"
     for (suffix in listOf("First", "Second", "Third", "Fourth")) {
       val feature = NakshaFeature().apply { setRaw("testValue", "$prefix:$suffix") }

@@ -3,6 +3,7 @@ package naksha.jbon
 import naksha.base.TupleNumber
 import naksha.base.illegalArg
 import naksha.model.TupleRowData
+import naksha.model.objects.JsonPath
 import kotlin.js.JsExport
 import kotlin.jvm.JvmOverloads
 
@@ -22,6 +23,8 @@ data class JbEncoding @JvmOverloads constructor(
   val enableStructuredReferences: Boolean = true,
   /** Applies when [gzip] is enabled. Ineffective compression always falls back to the raw payload. @since 3.0 */
   val gzipPolicy: JbGzipPolicy = JbGzipPolicy.DEFAULT,
+  /** Path where preparation projected the selected global book number. Omit this projection if no global reference is emitted. @since 3.0 */
+  val globalBookMemberPath: JsonPath? = null,
 )
 
 /** Controls optional per-feature GZIP; it does not change the read format or compress the TWKB column. @since 3.0 */
