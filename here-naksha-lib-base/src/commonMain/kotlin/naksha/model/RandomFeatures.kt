@@ -2,11 +2,17 @@
 
 package naksha.model
 
+import naksha.base.AnyList
+import naksha.base.AnyObject
 import naksha.base.Platform
 import naksha.base.PlatformUtil
 import naksha.base.fn.Fn1
+import naksha.geo.LineStringCoord
 import naksha.geo.PointCoord
+import naksha.geo.PolygonCoord
+import naksha.geo.SpLineString
 import naksha.geo.SpPoint
+import naksha.geo.SpPolygon
 import naksha.model.objects.NakshaFeature
 import kotlin.js.JsExport
 import kotlin.js.JsName
@@ -15,6 +21,7 @@ import kotlin.jvm.JvmField
 import kotlin.jvm.JvmOverloads
 import kotlin.jvm.JvmStatic
 import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /**
  * A helper to generate random [NakshaFeature]'s.
@@ -24,8 +31,100 @@ import kotlin.math.roundToInt
  * @since 3.0
  */
 @JsExport
-class RandomFeatures private constructor() {
+class RandomFeatures private constructor(private val seed: Int) {
+    private val random = Random(seed)
+    private var ordinal = 0
+
+    /** Creates a synthetic road segment with a line geometry and nested road attributes. @since 3.0 */
+    fun createRoadSegment(): NakshaFeature {
+        val longitude = longitude()
+        val latitude = latitude()
+        val feature = newFeature("RoadSegment")
+        feature.geometry = SpLineString(LineStringCoord(
+            point(longitude, latitude),
+            point(longitude + 10, latitude + delta()),
+            point(longitude + 20, latitude + delta()),
+        ))
+        feature.properties.setRaw("road", AnyObject().apply {
+            setRaw("classification", "synthetic neighbourhood collector road")
+            setRaw("speedLimit", random.nextInt(20, 91))
+            setRaw("access", AnyList().apply { add("motor vehicle access"); add("bicycle access") })
+            if (random.nextBoolean()) setRaw("direction", "forward travel only")
+        })
+        return feature
+    }
+
+    /** Creates a synthetic lane group with a closed polygon and nested lane and boundary data. @since 3.0 */
+    fun createLaneGroup(): NakshaFeature {
+        val longitude = longitude()
+        val latitude = latitude()
+        val width = delta()
+        val height = delta()
+        val feature = newFeature("lane.LaneGroup")
+        feature.geometry = SpPolygon(PolygonCoord(LineStringCoord(
+            point(longitude, latitude), point(longitude + width, latitude),
+            point(longitude + width, latitude + height), point(longitude, latitude + height),
+            point(longitude, latitude),
+        )))
+        val laneCount = random.nextInt(1, 5)
+        feature.properties.setRaw("lanes", AnyList().apply {
+            for (index in 0 until laneCount) add(AnyObject().apply {
+                setRaw("index", index)
+                setRaw("usage", "general purpose vehicle lane")
+                setRaw("widthCm", random.nextInt(260, 401))
+            })
+        })
+        feature.properties.setRaw("boundaries", AnyList().apply {
+            for (index in 0..laneCount) add(AnyObject().apply {
+                setRaw("index", index)
+                setRaw("marking", if (index == 0 || index == laneCount) "solid edge marking" else "broken lane marking")
+            })
+        })
+        feature.properties.setRaw("roadReferences", AnyList().apply {
+            add(AnyObject().apply { setRaw("id", "urn:example:RoadSegment:reference-${random.nextInt(32)}") })
+        })
+        return feature
+    }
+
+    /** Creates a synthetic place with a point, names, categories, and nested address data. @since 3.0 */
+    fun createPlace(): NakshaFeature {
+        val feature = newFeature("Place")
+        feature.geometry = SpPoint(point(longitude(), latitude()))
+        feature.properties.setRaw("names", AnyList().apply {
+            add(AnyObject().apply {
+                setRaw("label", "Example place ${random.nextInt(1024)}")
+                setRaw("language", "en")
+            })
+        })
+        feature.properties.setRaw("categories", AnyList().apply {
+            add("synthetic community services")
+            if (random.nextBoolean()) add("synthetic visitor information")
+        })
+        feature.properties.setRaw("address", AnyObject().apply {
+            setRaw("street", "Example Avenue")
+            setRaw("locality", "Synthetic Test City")
+            if (random.nextBoolean()) setRaw("houseNumber", random.nextInt(1, 1000).toString())
+        })
+        return feature
+    }
+
+    private fun newFeature(kind: String): NakshaFeature = NakshaFeature("urn:example:$kind:$seed:${ordinal++}").apply {
+        momType = kind
+        properties.setRaw("source", "synthetic global book test feature")
+    }
+
+    // Use a decimal grid before conversion to avoid adding floating-point noise to GeoJSON positions.
+    private fun longitude(): Int = random.nextInt(-1_200_000, 1_200_001)
+    private fun latitude(): Int = random.nextInt(-700_000, 700_001)
+    private fun delta(): Int = random.nextInt(1, 16)
+    private fun point(longitude: Int, latitude: Int): PointCoord = PointCoord(longitude / 10_000.0, latitude / 10_000.0)
+
     companion object RandomFeatures_C {
+        /** Starts a synthetic sequence. Repeating the same calls with the same seed reproduces the features. @since 3.0 */
+        @JsStatic
+        @JvmStatic
+        fun seeded(seed: Int): RandomFeatures = RandomFeatures(seed)
+
         /**
          * The key of the first-name property.
          * @since 3.0
