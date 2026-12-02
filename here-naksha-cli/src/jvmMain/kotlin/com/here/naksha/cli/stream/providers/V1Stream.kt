@@ -21,7 +21,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-/** Streams a V1 space in `i` order on one server-side cursor; recovery resumes after the oldest unacknowledged chunk. */
 class V1Stream internal constructor(
     session: V1StreamSession,
     request: StreamRequest,
@@ -62,7 +61,10 @@ class V1Stream internal constructor(
         statement = ps
         ps.fetchSize = maxOf(chunkSize, 1000)
         for (p in 1..sql.count { it == '?' }) ps.setLong(p, readAfter)
-        return ps.executeQuery().also { rows = it }
+        val rs = ps.executeQuery()
+        rows = rs
+        if (session.socketTimeout > 0) conn.setNetworkTimeout({ it.run() }, session.socketTimeout)
+        return rs
     }
 
     private fun nextRow(rs: ResultSet): Row? {

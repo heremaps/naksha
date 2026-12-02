@@ -12,6 +12,7 @@ import naksha.model.SessionOptions
 import naksha.model.objects.NakshaStorage
 import naksha.model.streaming.Stream
 import naksha.model.streaming.StreamChunk
+import naksha.model.streaming.StreamException
 import naksha.model.streaming.StreamRequest
 import naksha.model.streaming.StreamRequestBuilder
 import naksha.psql.PgConfig
@@ -28,6 +29,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class V1StreamTest {
     companion object {
@@ -64,7 +66,6 @@ class V1StreamTest {
         connect().use { it.createStatement().use { st -> st.execute("DROP SCHEMA IF EXISTS $schema CASCADE") } }
     }
 
-    /** Writes states like the V1 triggers: a new `i` per state, every state (deletes too) into `_hst`. */
     inner class V1Space(val table: String, history: Boolean = true) {
         private var nextI = 1L
         private val versions = HashMap<String, Int>()
@@ -126,7 +127,7 @@ class V1StreamTest {
         }
     }
 
-    private fun session(): IStreamSession {
+    private fun session(options: SessionOptions = this.options): IStreamSession {
         val builder = StorageProviders.load().get("naksha-v1").newConfigBuilder()
         listOf(master.host, master.db, master.port.toString(), master.user, master.password).forEach(builder::answer)
         return StorageProviders.load().get("naksha-v1").getStorage(builder.build()).newStreamSession(options)
@@ -152,7 +153,6 @@ class V1StreamTest {
 
     private fun read(request: StreamRequest): List<List<String>> = session().read(request).use { chunks(it) }
 
-    /** a1 b2 c3 a4(update) b5(delete) d6 d7(delete) d8(create again) */
     private fun scenario() {
         listOf("a", "b", "c").forEach(space::create)
         space.update("a")
@@ -247,6 +247,21 @@ class V1StreamTest {
         stream.next()
         assertNull(stream.getRecoveryRequest().getRaw(V1Stream.AFTER))
         stream.closeForRecovery()
+    }
+
+    @Test
+    fun failsInsteadOfWaitingForALockedTable() {
+        (1..3).forEach { space.create("f$it") }
+        connect().use { locker ->
+            locker.autoCommit = false
+            locker.createStatement().use { it.execute("LOCK TABLE $schema.data IN ACCESS EXCLUSIVE MODE") }
+            val stream = session(options.copyWithTimeouts(lockTimeout = 300)).read(request(history = false, deleted = false))
+            val started = System.nanoTime()
+            val e = assertFailsWith<StreamException> { stream.hasNext() }
+            assertTrue(System.nanoTime() - started < 5_000_000_000L)
+            assertNull(e.recoveryRequest.getRaw(V1Stream.AFTER))
+            locker.rollback()
+        }
     }
 
     @Test

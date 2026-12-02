@@ -34,7 +34,6 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** CLI sync of a V1 space written through the real V1 triggers ({@code v1/naksha_ext.sql} from {@code v1_master}). */
 class V1StreamSmokeTest {
     private static final String TABLE = "data";
     private static final int HEAD = 30;
@@ -120,7 +119,6 @@ class V1StreamSmokeTest {
                 master.getUser(), master.getPassword()) + "\n";
         assertOk(run(v1, "config", "create", "--name", "src", "--provider", "naksha-v1"));
         assertOk(run("", "config", "create", "--name", "null", "--provider", "null"));
-        // source storage, catalog, collection, target storage, catalog, collection, another target, history, deleted, transactions, chunk size
         String answers = String.join("\n", "src", schema, TABLE, "null", "", "", "",
                 history ? "" : "n", deleted ? "" : "n", "n", "7") + "\n";
         assertOk(run(answers, "stream", "create", "--name", "smoke"));
