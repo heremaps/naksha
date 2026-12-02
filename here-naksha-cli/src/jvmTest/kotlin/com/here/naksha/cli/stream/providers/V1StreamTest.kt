@@ -1,0 +1,272 @@
+package com.here.naksha.cli.stream.providers
+
+import com.here.naksha.cli.stream.StorageProviders
+import com.here.naksha.cli.stream.SyncService
+import naksha.base.NakshaError
+import naksha.base.NakshaException
+import naksha.base.Platform
+import naksha.model.IStreamSession
+import naksha.model.Naksha
+import naksha.model.NakshaContext
+import naksha.model.SessionOptions
+import naksha.model.objects.NakshaStorage
+import naksha.model.streaming.Stream
+import naksha.model.streaming.StreamChunk
+import naksha.model.streaming.StreamRequest
+import naksha.model.streaming.StreamRequestBuilder
+import naksha.psql.PgConfig
+import naksha.psql.PgInstanceConfig
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeAll
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import java.sql.Connection
+import java.sql.DriverManager
+import java.util.UUID
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+
+class V1StreamTest {
+    companion object {
+        private lateinit var master: PgInstanceConfig
+
+        @JvmStatic
+        @BeforeAll
+        fun database() {
+            NakshaContext.currentContext().withAppId("v1-stream-test")
+            master = System.getenv("NAKSHA_TEST_PSQL_DB_URL")?.let { PgInstanceConfig.fromUri(it) } ?: run {
+                val storage = Naksha.useStorage(NakshaStorage.fromJSON("""{"id":"${Platform.getTestStorageId()}","className":"naksha.psql.PsqlTestStorage"}"""))
+                Platform.proxy(storage.config.platformObject(), PgConfig::class).master
+            }
+            connect().use { it.createStatement().use { st -> st.execute("CREATE EXTENSION IF NOT EXISTS postgis") } }
+        }
+
+        private fun connect(): Connection =
+            DriverManager.getConnection("jdbc:postgresql://${master.host}:${master.port}/${master.db}?sslmode=disable", master.user, master.password)
+    }
+
+    private val options = SessionOptions.from(NakshaContext.currentContext())
+    private val schema = "v1stream_" + UUID.randomUUID().toString().replace("-", "")
+    private lateinit var space: V1Space
+
+    @BeforeEach
+    fun createSchema() {
+        connect().use { it.createStatement().use { st -> st.execute("CREATE SCHEMA $schema") } }
+        space = V1Space("data")
+    }
+
+    @AfterEach
+    fun dropSchema() {
+        connect().use { it.createStatement().use { st -> st.execute("DROP SCHEMA IF EXISTS $schema CASCADE") } }
+    }
+
+    /** Writes states like the V1 triggers: a new `i` per state, every state (deletes too) into `_hst`. */
+    inner class V1Space(val table: String, history: Boolean = true) {
+        private var nextI = 1L
+        private val versions = HashMap<String, Int>()
+        var history = history
+            set(value) {
+                if (value) createHistory()
+                field = value
+            }
+
+        init {
+            sql("CREATE TABLE $schema.$table (jsondata jsonb, geo geometry(GeometryZ, 4326), i int8 NOT NULL)")
+            if (history) createHistory()
+        }
+
+        private fun createHistory() {
+            sql("CREATE TABLE IF NOT EXISTS $schema.${table}_hst (jsondata jsonb, geo geometry(GeometryZ, 4326), i int8 NOT NULL) PARTITION BY RANGE (i)")
+            sql("CREATE TABLE IF NOT EXISTS $schema.${table}_hst_all PARTITION OF $schema.${table}_hst FOR VALUES FROM (MINVALUE) TO (MAXVALUE)")
+        }
+
+        private fun sql(sql: String) = connect().use { it.createStatement().use { st -> st.execute(sql) } }
+
+        private fun state(id: String, action: String): Pair<String, Long> {
+            val i = nextI++
+            val version = versions.merge(id, 1, Int::plus)!!
+            val json = """{"id":"$id","type":"Feature","properties":{"name":"$id-$version","@ns:com:here:xyz":{"action":"$action","version":$version,""" +
+                """"uuid":"${UUID.randomUUID()}","txn":"${UUID.randomUUID()}","createdAt":1,"updatedAt":$i}}}"""
+            return json to i
+        }
+
+        private fun write(sql: String, vararg params: Any) {
+            connect().use { c ->
+                c.prepareStatement(sql).use { ps ->
+                    params.forEachIndexed { n, p -> ps.setObject(n + 1, p) }
+                    ps.executeUpdate()
+                }
+            }
+        }
+
+        private fun toHistory(json: String, i: Long) {
+            if (history) write("INSERT INTO $schema.${table}_hst (jsondata, geo, i) VALUES (?::jsonb, ST_SetSRID(ST_MakePoint(13.4, 52.5, 0), 4326), ?)", json, i)
+        }
+
+        fun create(id: String) {
+            val (json, i) = state(id, "CREATE")
+            write("INSERT INTO $schema.$table (jsondata, geo, i) VALUES (?::jsonb, ST_SetSRID(ST_MakePoint(13.4, 52.5, 0), 4326), ?)", json, i)
+            toHistory(json, i)
+        }
+
+        fun update(id: String) {
+            val (json, i) = state(id, "UPDATE")
+            write("UPDATE $schema.$table SET jsondata = ?::jsonb, i = ? WHERE jsondata->>'id' = ?", json, i, id)
+            toHistory(json, i)
+        }
+
+        fun delete(id: String) {
+            val (json, i) = state(id, "DELETE")
+            write("DELETE FROM $schema.$table WHERE jsondata->>'id' = ?", id)
+            toHistory(json, i)
+        }
+    }
+
+    private fun session(): IStreamSession {
+        val builder = StorageProviders.load().get("naksha-v1").newConfigBuilder()
+        listOf(master.host, master.db, master.port.toString(), master.user, master.password).forEach(builder::answer)
+        return StorageProviders.load().get("naksha-v1").getStorage(builder.build()).newStreamSession(options)
+    }
+
+    private fun request(history: Boolean, deleted: Boolean, chunkSize: Int = 100, table: String = "data"): StreamRequest =
+        StreamRequestBuilder("v1", schema, table).withQueryHistory(history).withQueryDeleted(deleted).withChunkSize(chunkSize).build()
+
+    private fun ack(chunk: StreamChunk) {
+        chunk.setTargets(1)
+        chunk.acknowledge()
+    }
+
+    private fun chunks(stream: Stream): List<List<String>> {
+        val result = ArrayList<List<String>>()
+        while (stream.hasNext()) {
+            val chunk = stream.next()
+            result.add(chunk.tuples.map { it.id.toString() })
+            ack(chunk)
+        }
+        return result
+    }
+
+    private fun read(request: StreamRequest): List<List<String>> = session().read(request).use { chunks(it) }
+
+    /** a1 b2 c3 a4(update) b5(delete) d6 d7(delete) d8(create again) */
+    private fun scenario() {
+        listOf("a", "b", "c").forEach(space::create)
+        space.update("a")
+        space.delete("b")
+        space.create("d")
+        space.delete("d")
+        space.create("d")
+    }
+
+    @Test
+    fun readsTheLatestStateInOrderOfI() {
+        scenario()
+        session().read(request(history = false, deleted = false)).use { stream ->
+            val chunk = stream.next()
+            assertEquals(listOf("c", "a", "d"), chunk.tuples.map { it.id.toString() })
+            val a = chunk.tuples[1]
+            assertEquals(-1L, a.version)
+            val feature = a.feature as Map<*, *>
+            assertEquals("a-2", (feature["properties"] as Map<*, *>)["name"])
+            val geometry = feature["geometry"] as Map<*, *>
+            assertEquals("Point", geometry["type"])
+            assertEquals(listOf(13.4, 52.5, 0.0), (geometry["coordinates"] as List<*>).map { (it as Number).toDouble() })
+            ack(chunk)
+            assertFalse(stream.hasNext())
+        }
+    }
+
+    @Test
+    fun readsTheLatestStateWithTheLastDeleteOfDeletedFeatures() {
+        scenario()
+        assertEquals(listOf(listOf("c", "a", "b", "d")), read(request(history = false, deleted = true)))
+    }
+
+    @Test
+    fun readsTheWholeHistoryWithoutTheSameFeatureTwiceInAChunk() {
+        scenario()
+        assertEquals(listOf(listOf("a", "b", "c"), listOf("a", "b", "d"), listOf("d"), listOf("d")), read(request(history = true, deleted = true)))
+    }
+
+    @Test
+    fun skipsDeletesInTheHistoryWhenNotAskedFor() {
+        scenario()
+        assertEquals(listOf(listOf("a", "b", "c"), listOf("a", "d"), listOf("d")), read(request(history = true, deleted = false)))
+    }
+
+    @Test
+    fun readsRowsWrittenBeforeTheHistoryWasEnabledFromTheTable() {
+        val late = V1Space("late", history = false)
+        late.create("p")
+        late.create("q")
+        late.history = true
+        late.update("p")
+        late.create("r")
+        assertEquals(listOf(listOf("q", "p", "r")), read(request(history = true, deleted = true, table = "late")))
+    }
+
+    @Test
+    fun readsTheTableWhenThereIsNoHistory() {
+        val plain = V1Space("plain", history = false)
+        plain.create("x")
+        plain.create("y")
+        plain.update("x")
+        assertEquals(listOf(listOf("y", "x")), read(request(history = true, deleted = true, table = "plain")))
+    }
+
+    @Test
+    fun recoversFromTheOldestUnacknowledgedChunkAndContinuesWithNewData() {
+        (1..7).forEach { space.create("f$it") }
+        val stream = session().read(request(history = false, deleted = false, chunkSize = 2))
+        val c1 = stream.next()
+        val c2 = stream.next()
+        stream.next()
+        ack(c1)
+        ack(c2)
+        val recovery = stream.getRecoveryRequest()
+        assertEquals(4L, (recovery.getRaw(V1Stream.AFTER) as Number).toLong())
+        stream.closeForRecovery()
+
+        val rest = session().read(recovery)
+        assertEquals(listOf(listOf("f5", "f6"), listOf("f7")), chunks(rest))
+        val end = rest.getRecoveryRequest()
+        rest.close()
+
+        space.create("f8")
+        assertEquals(listOf(listOf("f8")), read(end))
+    }
+
+    @Test
+    fun startsFromTheBeginningWhenTheFirstChunkIsUnacknowledged() {
+        (1..3).forEach { space.create("f$it") }
+        val stream = session().read(request(history = false, deleted = false, chunkSize = 2))
+        stream.next()
+        assertNull(stream.getRecoveryRequest().getRaw(V1Stream.AFTER))
+        stream.closeForRecovery()
+    }
+
+    @Test
+    fun reportsAnUnknownTable() {
+        val e = assertFailsWith<NakshaException> { session().read(request(history = false, deleted = false, table = "missing")) }
+        assertEquals(NakshaError.COLLECTION_NOT_FOUND, e.error.code)
+    }
+
+    @Test
+    fun rejectsVersions() {
+        val r = StreamRequestBuilder("v1", schema, "data").withVersion(3).build()
+        val e = assertFailsWith<NakshaException> { session().read(r) }
+        assertEquals(NakshaError.ILLEGAL_ARGUMENT, e.error.code)
+    }
+
+    @Test
+    fun syncsIntoTheNullTarget() {
+        (1..57).forEach { space.create("f$it") }
+        (1..10).forEach { space.update("f$it") }
+        val target = StorageProviders.load().get("null").getStorage("{}").newStreamSession(options)
+        val result = SyncService(1000, {}, {}).sync(session().read(request(history = true, deleted = true, chunkSize = 8)), listOf(target))
+        assertEquals(67L, assertIs<SyncService.Done>(result).tuples())
+    }
+}
