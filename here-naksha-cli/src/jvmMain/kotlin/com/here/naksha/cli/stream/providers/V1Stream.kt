@@ -1,5 +1,6 @@
 package com.here.naksha.cli.stream.providers
 
+import naksha.base.Action
 import naksha.base.Id
 import naksha.base.JvmMap
 import naksha.base.NakshaError
@@ -21,67 +22,173 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 
-/** Streams a V1 space in `i` order on one server-side cursor; recovery resumes after the oldest unacknowledged chunk. */
 class V1Stream internal constructor(
     session: V1StreamSession,
     request: StreamRequest,
     private val conn: Connection,
-    schema: String,
+    private val schema: String,
     table: String,
     hasHistory: Boolean,
 ) : Stream(session, request) {
 
-    private class Pending(val chunk: StreamChunk, val after: Long) {
+    private class Pending(val chunk: StreamChunk, val part: String?, val after: Long) {
         var acknowledged = false
     }
 
-    private class Row(val tuple: StreamTuple, val i: Long)
+    private class Row(val tuple: StreamTuple, val i: Long, val part: String?)
 
-    private val sql = sql(quote(schema, table), quote(schema, table + "_hst"), hasHistory, request)
+    private val head = quote(schema, table)
+    private val hst = quote(schema, table + "_hst")
+    private val readHistory = hasHistory && request.queryHistory
+    private val live = if (request.queryDeleted) "" else " AND $NOT_DELETED"
     private val chunkSize = maxOf(1, request.chunkSize)
     private val defaultTimeout = session.options.stmtTimeout.let { if (it > 0) it.toLong() else 300_000L }
+    private var part: String? = request.getRaw(PART) as? String
+    private var reading: String? = null
     private var readAfter: Long = (request.getRaw(AFTER) as? Number)?.toLong() ?: Long.MIN_VALUE
     private var statement: PreparedStatement? = null
     private var rows: ResultSet? = null
+    private var windowEnd = Long.MIN_VALUE
+    private var window = WINDOW
+    private var windowRows = 0
     private var lookahead: Row? = null
     private val buffer = ArrayDeque<Pending>()
     private var done = false
     private val lock = ReentrantLock()
     private val changed = lock.newCondition()
     private val pending = ArrayDeque<Pending>()
+    private var cursorPart: String? = part
     private var cursor = readAfter
     private var closed = false
     private var error: NakshaError? = null
     private var ackTuples = 0L
     private var unackTuples = 0L
 
-    override val estimatedTuples: Long = estimate(schema, table, hasHistory && request.queryHistory)
+    override val estimatedTuples: Long = estimate(schema, table, readHistory)
 
-    private fun open(): ResultSet {
+    private val headRange: Pair<Long, Long>? by lazy {
+        conn.createStatement().use { st ->
+            st.executeQuery("SELECT min(i), max(i) FROM $head").use { rs ->
+                if (rs.next() && rs.getObject(1) != null) rs.getLong(1) to rs.getLong(2) else null
+            }
+        }
+    }
+
+    private val partitions: List<String> by lazy {
+        conn.prepareStatement(
+            "SELECT c.relname FROM pg_inherits h JOIN pg_class c ON c.oid = h.inhrelid WHERE h.inhparent = ?::regclass ORDER BY pg_get_expr(c.relpartbound, c.oid)"
+        ).use { ps ->
+            ps.setString(1, hst)
+            ps.executeQuery().use { rs -> buildList { while (rs.next()) add(rs.getString(1)) } }
+        }.ifEmpty { listOf(table + "_hst") }
+    }
+
+    private val notInHistory: String by lazy {
+        val key = conn.prepareStatement("SELECT pg_get_partkeydef(?::regclass)").use { ps ->
+            ps.setString(1, hst)
+            ps.executeQuery().use { if (it.next()) it.getString(1) else null }
+        }
+        val match = if (key != null && key.contains("naksha_json_txn_ts")) {
+            "xyz_config.naksha_json_txn_ts(x.jsondata) = xyz_config.naksha_json_txn_ts(h.jsondata) " +
+                "AND xyz_config.naksha_json_uuid(x.jsondata) = xyz_config.naksha_json_uuid(h.jsondata)"
+        } else "x.i = h.i"
+        " AND NOT EXISTS (SELECT 1 FROM $hst x WHERE $match OFFSET 0)"
+    }
+
+    private fun query(from: String, where: String): String =
+        "SELECT jsondata::text, regexp_replace(ST_AsGeoJSON(geo, 15), 'nan', '0', 'gi'), i, " +
+            "CASE WHEN $DELETED THEN 'DELETE' ELSE $XYZ->>'action' END FROM $from WHERE $where$live ORDER BY i"
+
+    private fun execute(sql: String, vararg params: Long): ResultSet {
         val ps = conn.prepareStatement(sql, ResultSet.TYPE_FORWARD_ONLY, ResultSet.CONCUR_READ_ONLY)
         statement = ps
         ps.fetchSize = maxOf(chunkSize, 1000)
-        for (p in 1..sql.count { it == '?' }) ps.setLong(p, readAfter)
-        return ps.executeQuery().also { rows = it }
+        params.forEachIndexed { n, p -> ps.setLong(n + 1, p) }
+        val rs = ps.executeQuery()
+        rows = rs
+        return rs
     }
 
-    private fun nextRow(rs: ResultSet): Row? {
+    private fun closeRows() {
+        runCatching { rows?.close() }
+        runCatching { statement?.close() }
+        rows = null
+        statement = null
+    }
+
+    private fun openWindow(finished: Boolean): Boolean {
+        if (finished) {
+            readAfter = windowEnd
+            if (windowRows < chunkSize) window = minOf(window * 2, MAX_WINDOW)
+        }
+        val (min, max) = headRange ?: return false
+        if (readAfter >= max) return false
+        val lo = maxOf(readAfter, min - 1)
+        windowEnd = if (max - lo <= window) max else lo + window
+        windowRows = 0
+        execute(query("$head h", "i > ? AND i <= ?" + if (readHistory) notInHistory else ""), lo, windowEnd)
+        return true
+    }
+
+    private fun openPartition(finished: Boolean): Boolean {
+        val current = reading ?: part
+        val next = when {
+            current == null -> partitions.firstOrNull()
+            finished -> partitions.getOrNull(partitions.indexOf(current) + 1)
+            current in partitions -> current
+            else -> partitions.firstOrNull { it > current }
+        } ?: return false
+        reading = next
+        execute(query(quote(schema, next), "i > ?"), if (next == part) readAfter else Long.MIN_VALUE)
+        return true
+    }
+
+    private fun open(finished: Boolean): Boolean {
+        if (part == null && reading == null) {
+            if (openWindow(finished)) return true
+            if (!readHistory) return false
+            return openPartition(false)
+        }
+        return openPartition(finished)
+    }
+
+    private fun nextRow(): Row? {
         lookahead?.let { lookahead = null; return it }
-        if (!rs.next()) return null
+        while (true) {
+            val rs = rows
+            if (rs != null) {
+                if (rs.next()) {
+                    windowRows++
+                    return toRow(rs)
+                }
+                closeRows()
+                conn.commit()
+            }
+            if (!open(finished = rs != null)) return null
+        }
+    }
+
+    private fun toRow(rs: ResultSet): Row {
         val i = rs.getLong(3)
         val feature = Platform.fromJSON(rs.getString(1)) as? JvmMap ?: throw NakshaException(EXCEPTION, "Invalid jsondata at i=$i")
         rs.getString(2)?.let { feature["geometry"] = Platform.fromJSON(it) }
         val id = feature["id"] as? String ?: throw NakshaException(EXCEPTION, "Feature without id at i=$i")
-        return Row(StreamTuple(Id(id), feature, null, -1L, -1L), i)
+        val action = when (rs.getString(4)) {
+            "CREATE" -> Action.CREATE
+            "UPDATE" -> Action.UPDATE
+            "DELETE" -> Action.DELETE
+            else -> null
+        }
+        return Row(StreamTuple(Id(id), feature, null, -1L, -1L, action = action), i, reading)
     }
 
     private fun fetch() {
-        val rs = rows ?: open()
+        val startPart = part
         val start = readAfter
         val tuples = ArrayList<StreamTuple>(chunkSize)
         val ids = HashSet<String>()
         while (tuples.size < chunkSize) {
-            val row = nextRow(rs)
+            val row = nextRow()
             if (row == null) {
                 done = true
                 break
@@ -92,18 +199,16 @@ class V1Stream internal constructor(
             }
             tuples.add(row.tuple)
             readAfter = row.i
+            if (row.part != null) part = row.part
         }
-        if (tuples.isNotEmpty()) buffer.addLast(Pending(StreamChunk(this, tuples.toTypedArray()), start))
+        if (tuples.isNotEmpty()) buffer.addLast(Pending(StreamChunk(this, tuples.toTypedArray()), startPart, start))
         if (done) release()
     }
 
     private fun release() {
-        runCatching { rows?.close() }
-        runCatching { statement?.close() }
+        closeRows()
         runCatching { conn.rollback() }
         runCatching { conn.close() }
-        rows = null
-        statement = null
     }
 
     private fun read() {
@@ -114,7 +219,7 @@ class V1Stream internal constructor(
         } catch (e: Throwable) {
             lock.withLock { fail(NakshaError(EXCEPTION, e.message ?: e.toString(), e)) }
         }
-        lock.withLock { cursor = buffer.firstOrNull()?.after ?: readAfter }
+        lock.withLock { updateCursorLocked() }
     }
 
     private fun fail(reason: NakshaError): Nothing {
@@ -158,7 +263,7 @@ class V1Stream internal constructor(
             val p = buffer.removeFirst()
             pending.addLast(p)
             unackTuples += p.chunk.tuples.size
-            cursor = buffer.firstOrNull()?.after ?: readAfter
+            updateCursorLocked()
             return p.chunk
         }
     }
@@ -180,11 +285,21 @@ class V1Stream internal constructor(
         changed.signalAll()
     }
 
+    private fun updateCursorLocked() {
+        val first = buffer.firstOrNull()
+        cursorPart = if (first != null) first.part else part
+        cursor = first?.after ?: readAfter
+    }
+
     private fun recoveryRequestLocked(): StreamRequest {
-        val after = pending.firstOrNull()?.after ?: cursor
+        val first = pending.firstOrNull()
+        val recoveryPart = if (first != null) first.part else cursorPart
+        val after = first?.after ?: cursor
         val r = StreamRequest()
         r.putAll(request)
         r.remove(AFTER)
+        r.remove(PART)
+        if (recoveryPart != null) r[PART] = recoveryPart
         if (after != Long.MIN_VALUE) r[AFTER] = after
         return r
     }
@@ -251,29 +366,15 @@ class V1Stream internal constructor(
 
     companion object {
         const val AFTER = "v1After"
+        const val PART = "v1Part"
+        private const val WINDOW = 100_000L
+        private const val MAX_WINDOW = 10_000_000L
 
-        private const val ACTION = "jsondata->'properties'->'@ns:com:here:xyz'->>'action'"
+        private const val XYZ = "jsondata->'properties'->'@ns:com:here:xyz'"
+        private const val DELETED = "($XYZ->>'action' = 'DELETE' OR $XYZ->'deleted' = 'true'::jsonb)"
+        private const val NOT_DELETED = "$DELETED IS NOT TRUE"
 
         internal fun quote(schema: String, table: String): String =
             "\"${schema.replace("\"", "\"\"")}\".\"${table.replace("\"", "\"\"")}\""
-
-        private fun sql(head: String, hst: String, hasHistory: Boolean, request: StreamRequest): String {
-            val parts = ArrayList<String>()
-            if (hasHistory && request.queryHistory) {
-                val notDeleted = if (request.queryDeleted) "" else " AND ($ACTION) IS DISTINCT FROM 'DELETE'"
-                parts.add("SELECT jsondata, geo, i FROM $hst WHERE i > ?$notDeleted")
-                parts.add("SELECT jsondata, geo, i FROM $head h WHERE i > ? AND NOT EXISTS (SELECT 1 FROM $hst x WHERE x.i = h.i)")
-            } else {
-                parts.add("SELECT jsondata, geo, i FROM $head WHERE i > ?")
-                if (hasHistory && request.queryDeleted) {
-                    parts.add(
-                        "SELECT jsondata, geo, i FROM (SELECT DISTINCT ON (jsondata->>'id') jsondata, geo, i FROM $hst " +
-                            "ORDER BY jsondata->>'id', i DESC) d WHERE i > ? AND ($ACTION) = 'DELETE' " +
-                            "AND NOT EXISTS (SELECT 1 FROM $head h WHERE h.jsondata->>'id' = d.jsondata->>'id')"
-                    )
-                }
-            }
-            return "SELECT jsondata::text, ST_AsGeoJSON(geo, 15), i FROM (${parts.joinToString(" UNION ALL ")}) u ORDER BY i"
-        }
     }
 }

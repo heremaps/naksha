@@ -21,7 +21,6 @@ import java.sql.DriverManager
 import java.sql.SQLException
 import java.util.Properties
 
-/** Reads Naksha V1 spaces; the request's catalog is the schema and its collection the table, the database is ignored. */
 class V1StreamSession(
     override val storage: IStorage,
     override val options: SessionOptions,
@@ -65,14 +64,24 @@ class V1StreamSession(
         props.setProperty("user", master.user)
         props.setProperty("password", master.password)
         props.setProperty("ApplicationName", "naksha-cli-v1-reader")
+        props.setProperty("connectTimeout", maxOf(1, options.connectTimeout / 1000).toString())
+        props.setProperty("tcpKeepAlive", "true")
         val host = if (master.host.contains(':')) "[${master.host}]" else master.host
         val conn = try {
             DriverManager.getConnection("jdbc:postgresql://$host:${master.port}/${master.db}", props)
         } catch (e: SQLException) {
             throw NakshaException(EXCEPTION, "Cannot connect to Naksha V1 at $host:${master.port}/${master.db}: ${e.message}", e)
         }
-        conn.isReadOnly = true
-        conn.autoCommit = false
+        try {
+            if (lockTimeout > 0) conn.createStatement().use { it.execute("SET lock_timeout = $lockTimeout") }
+            if (stmtTimeout > 0) conn.createStatement().use { it.execute("SET statement_timeout = $stmtTimeout") }
+            if (socketTimeout > 0) conn.setNetworkTimeout({ it.run() }, maxOf(socketTimeout, stmtTimeout + 10_000))
+            conn.isReadOnly = true
+            conn.autoCommit = false
+        } catch (e: SQLException) {
+            conn.close()
+            throw NakshaException(EXCEPTION, "Cannot set up the Naksha V1 connection: ${e.message}", e)
+        }
         return conn
     }
 

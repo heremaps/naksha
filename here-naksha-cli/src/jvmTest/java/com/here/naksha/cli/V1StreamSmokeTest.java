@@ -6,6 +6,7 @@ import naksha.base.Platform;
 import naksha.model.IStorage;
 import naksha.model.Naksha;
 import naksha.model.NakshaContext;
+import naksha.model.objects.NakshaFeature;
 import naksha.model.objects.NakshaStorage;
 import naksha.psql.PgConfig;
 import naksha.psql.PgInstanceConfig;
@@ -30,17 +31,19 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** CLI sync of a V1 space written through the real V1 triggers ({@code v1/naksha_ext.sql} from {@code v1_master}). */
 class V1StreamSmokeTest {
-    private static final String TABLE = "data";
+    private static final String TABLE = "utm-dev:maptask";
     private static final int HEAD = 30;
     private static final int UPDATED = 5;
+    private static final int SOFT_DELETED = 2;
     private static final int DELETED = 3;
-    private static final int ALL = HEAD + DELETED + UPDATED + DELETED;
+    private static final int ALL = HEAD + DELETED + UPDATED + SOFT_DELETED + DELETED;
     private static PgInstanceConfig master;
 
     @TempDir
@@ -85,9 +88,11 @@ class V1StreamSmokeTest {
             st.execute("SELECT xyz_config.naksha_space_ensure_with_history('" + schema + "', '" + TABLE + "')");
             st.execute("SELECT xyz_config.naksha_space_enable_history('" + schema + "', '" + TABLE + "')");
             insert(st, 0, HEAD + DELETED);
-            st.execute("UPDATE " + schema + "." + TABLE + " SET jsondata = jsonb_set(jsondata, '{properties,name}', '\"updated\"') "
-                    + "WHERE (jsondata->>'id')::int < " + UPDATED);
-            st.execute("DELETE FROM " + schema + "." + TABLE + " WHERE (jsondata->>'id')::int >= " + HEAD);
+            st.execute("UPDATE " + table() + " SET jsondata = jsonb_set(jsondata, '{properties,name}', '\"updated\"') "
+                    + "WHERE " + N + " < " + UPDATED);
+            st.execute("SELECT xyz_config.naksha_bulk_soft_delete('" + schema + "', '" + TABLE + "', array_fill(2::bigint, ARRAY[" + SOFT_DELETED + "]), "
+                    + "ARRAY(SELECT jsondata->>'id' FROM " + table() + " WHERE " + N + " >= " + UPDATED + " AND " + N + " < " + (UPDATED + SOFT_DELETED) + "), null)");
+            st.execute("DELETE FROM " + table() + " WHERE " + N + " >= " + HEAD);
         }
     }
 
@@ -98,9 +103,15 @@ class V1StreamSmokeTest {
         }
     }
 
+    private static final String N = "(jsondata->'properties'->>'n')::int";
+
+    private String table() {
+        return schema + ".\"" + TABLE + "\"";
+    }
+
     private void insert(Statement st, int from, int count) throws SQLException {
-        st.execute("INSERT INTO " + schema + "." + TABLE + " (jsondata, geo) SELECT jsonb_build_object('id', n::text, 'type', 'Feature', "
-                + "'properties', jsonb_build_object('name', 'created')), ST_SetSRID(ST_MakePoint(n % 180, n % 90, 0), 4326) "
+        st.execute("INSERT INTO " + table() + " (jsondata, geo) SELECT jsonb_build_object('id', 'urn:here::here:maptask:' || n, 'type', 'Feature', "
+                + "'properties', jsonb_build_object('name', 'created', 'n', n)), ST_SetSRID(ST_MakePoint(n % 180, n % 90, n % 7 * 1.5), 4326) "
                 + "FROM generate_series(" + from + ", " + (from + count - 1) + ") n");
     }
 
@@ -120,7 +131,6 @@ class V1StreamSmokeTest {
                 master.getUser(), master.getPassword()) + "\n";
         assertOk(run(v1, "config", "create", "--name", "src", "--provider", "naksha-v1"));
         assertOk(run("", "config", "create", "--name", "null", "--provider", "null"));
-        // source storage, catalog, collection, target storage, catalog, collection, another target, history, deleted, transactions, chunk size
         String answers = String.join("\n", "src", schema, TABLE, "null", "", "", "",
                 history ? "" : "n", deleted ? "" : "n", "n", "7") + "\n";
         assertOk(run(answers, "stream", "create", "--name", "smoke"));
@@ -149,12 +159,42 @@ class V1StreamSmokeTest {
         assertCopied(10, "sync", "smoke", "--continue");
     }
 
+    @Test
+    void syncIntoV3() throws SQLException {
+        V3TestTarget v3 = new V3TestTarget();
+        String v1 = String.join("\n", master.getHost(), master.getDb(), String.valueOf(master.getPort()),
+                master.getUser(), master.getPassword()) + "\n";
+        assertOk(run(v1, "config", "create", "--name", "src", "--provider", "naksha-v1"));
+        assertOk(run(v3.configAnswers(), "config", "create", "--name", "v3", "--provider", "v3"));
+        assertOk(run(String.join("\n", "src", schema, TABLE, "v3", v3.catalog, "", "", "", "", "n", "7") + "\n", "stream", "create", "--name", "migrate"));
+
+        assertCopied(ALL, "sync", "migrate");
+
+        Map<String, NakshaFeature> live = v3.read(TABLE);
+        assertEquals(HEAD - SOFT_DELETED, live.size());
+        for (int n = 0; n < HEAD + DELETED; n++) {
+            NakshaFeature f = live.get("urn:here::here:maptask:" + n);
+            boolean deleted = n >= HEAD || (n >= UPDATED && n < UPDATED + SOFT_DELETED);
+            assertEquals(!deleted, f != null, "feature " + n);
+            if (f == null) continue;
+            assertEquals(n < UPDATED ? "updated" : "created", f.getProperties().get("name"));
+            List<?> coordinates = (List<?>) ((Map<?, ?>) f.get("geometry")).get("coordinates");
+            assertEquals(n % 7 * 1.5, ((Number) coordinates.get(2)).doubleValue(), "z of " + n);
+        }
+
+        try (Connection c = connect(); Statement st = c.createStatement()) {
+            insert(st, 1000, 10);
+        }
+        assertCopied(10, "sync", "migrate", "--continue");
+        assertEquals(HEAD - SOFT_DELETED + 10, v3.read(TABLE).size());
+    }
+
     @ParameterizedTest(name = "history={0}, deleted={1}")
     @CsvSource({
             "true,  true,  " + ALL,
-            "true,  false, " + (ALL - DELETED),
-            "false, true,  " + (HEAD + DELETED),
-            "false, false, " + HEAD,
+            "true,  false, " + (ALL - SOFT_DELETED - DELETED),
+            "false, true,  " + HEAD,
+            "false, false, " + (HEAD - SOFT_DELETED),
     })
     void syncHistoryAndDeletedOptions(boolean history, boolean deleted, int expected) {
         createStream(history, deleted);
