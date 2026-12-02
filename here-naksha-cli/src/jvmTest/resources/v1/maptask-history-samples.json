@@ -1,0 +1,851 @@
+[
+  {
+    "i": 38157742,
+    "commitId": 68229121,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        22.12966,
+        34.09184,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "02i3ac1nUFVnXe0Y",
+      "type": "Feature",
+      "properties": {
+        "status": "DRAFT",
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:771451210"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "880599958"
+            ],
+            "spaceId": "NavNodeKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 2"
+          }
+        ],
+        "featureType": "MapTask",
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416c-4344-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment"
+          ],
+          "uuid": "00000000-2463-4dae-81ac-410000000000",
+          "appId": null,
+          "puuid": null,
+          "rtcts": 1796698491009,
+          "rtuts": 1796698491009,
+          "space": "utm-e2e:maptask",
+          "action": "CREATE",
+          "author": null,
+          "deleted": false,
+          "version": 1,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698484251
+        }
+      }
+    }
+  },
+  {
+    "i": 38158758,
+    "commitId": 68229121,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        20.79394,
+        25.14808,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "02O8KNHDUf47DvE3",
+      "type": "Feature",
+      "properties": {
+        "status": "DRAFT",
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:232235252"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "5278716609"
+            ],
+            "spaceId": "NavLinkKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 3"
+          }
+        ],
+        "featureType": "MapTask",
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416c-4344-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment"
+          ],
+          "uuid": "00000000-2464-41a6-81ac-410000000000",
+          "appId": null,
+          "puuid": null,
+          "rtcts": 1796698496247,
+          "rtuts": 1796698496247,
+          "space": "utm-e2e:maptask",
+          "action": "CREATE",
+          "author": null,
+          "deleted": false,
+          "version": 1,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698484251
+        }
+      }
+    }
+  },
+  {
+    "i": 38158781,
+    "commitId": 68229121,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        22.58273,
+        21.84107,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "01QcNTWR73v9zLuG",
+      "type": "Feature",
+      "properties": {
+        "status": "DRAFT",
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:321512971"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "1030863996"
+            ],
+            "spaceId": "NavLinkKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 4"
+          }
+        ],
+        "featureType": "MapTask",
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416c-4344-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment"
+          ],
+          "uuid": "00000000-2464-41bd-81ac-410000000000",
+          "appId": null,
+          "puuid": null,
+          "rtcts": 1796698496360,
+          "rtuts": 1796698496360,
+          "space": "utm-e2e:maptask",
+          "action": "CREATE",
+          "author": null,
+          "deleted": false,
+          "version": 1,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698484251
+        }
+      }
+    }
+  },
+  {
+    "i": 38161009,
+    "commitId": 68230718,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        22.12966,
+        34.09184,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "02i3ac1nUFVnXe0Y",
+      "type": "Feature",
+      "properties": {
+        "status": "PREGROUP",
+        "options": [],
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "priority": 8,
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:771451210"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "880599958"
+            ],
+            "spaceId": "NavNodeKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 2"
+          }
+        ],
+        "featureType": "MapTask",
+        "isoCountryCode": "DEU",
+        "@ns:com:here:utm": {
+          "tags": [
+            "Sample text 5"
+          ],
+          "priorityParams": {
+            "backup": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "priority": 8,
+              "slaNormFactor": 432000001
+            },
+            "derived": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "slaNormFactor": 432000001
+            }
+          }
+        },
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416c-4981-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment",
+            "isocc_deu",
+            "@admin1_sample56d6",
+            "@admin2_sample2de5",
+            "@admin3_sample84cc (city)",
+            "@admin4_samplee1f3",
+            "@strnm_sampleee71",
+            "@postalcode_sample0685",
+            "@adminlevels_samplef739 (city)",
+            "calculated_priority",
+            "category_imp_genone",
+            "audience_internal",
+            "quadkey_3201221312310132",
+            "otm_maptask",
+            "user_type_normal",
+            "skill_level_journeyman",
+            "priority_8",
+            "tool_mapcreator_moderation_category_imp_genone_isocc_deu_user_type_normal",
+            "open_for_grouping",
+            "status_pregroup"
+          ],
+          "uuid": "00000000-2464-4a71-81ac-410000000000",
+          "appId": null,
+          "puuid": "00000000-2463-4dae-81ac-410000000000",
+          "rtcts": 1796698491009,
+          "rtuts": 1796698645385,
+          "space": "utm-e2e:maptask",
+          "action": "UPDATE",
+          "author": null,
+          "deleted": false,
+          "version": 2,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698645384
+        }
+      }
+    }
+  },
+  {
+    "i": 38161119,
+    "commitId": 68230828,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        22.12966,
+        34.09184,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "02i3ac1nUFVnXe0Y",
+      "type": "Feature",
+      "properties": {
+        "status": "OPEN",
+        "options": [],
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "priority": 8,
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:771451210"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "880599958"
+            ],
+            "spaceId": "NavNodeKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 2"
+          }
+        ],
+        "featureType": "MapTask",
+        "isoCountryCode": "DEU",
+        "@ns:com:here:utm": {
+          "tags": [
+            "Sample text 5"
+          ],
+          "priorityParams": {
+            "backup": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "priority": 8,
+              "slaNormFactor": 432000001
+            },
+            "derived": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "slaNormFactor": 432000001
+            }
+          }
+        },
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416c-49ef-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment",
+            "isocc_deu",
+            "@admin1_sample56d6",
+            "@admin2_sample2de5",
+            "@admin3_sample84cc (city)",
+            "@admin4_samplee1f3",
+            "@strnm_sampleee71",
+            "@postalcode_sample0685",
+            "@adminlevels_samplef739 (city)",
+            "calculated_priority",
+            "category_imp_genone",
+            "audience_internal",
+            "quadkey_3201221312310132",
+            "otm_maptask",
+            "user_type_normal",
+            "skill_level_journeyman",
+            "priority_8",
+            "tool_mapcreator_moderation_category_imp_genone_isocc_deu_user_type_normal",
+            "status_open"
+          ],
+          "uuid": "00000000-2464-4adf-81ac-410000000000",
+          "appId": null,
+          "puuid": "00000000-2464-4a71-81ac-410000000000",
+          "rtcts": 1796698491009,
+          "rtuts": 1796698654673,
+          "space": "utm-e2e:maptask",
+          "action": "UPDATE",
+          "author": null,
+          "deleted": false,
+          "version": 3,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698654672
+        }
+      }
+    }
+  },
+  {
+    "i": 38162596,
+    "commitId": 68232305,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        22.58273,
+        21.84107,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "01QcNTWR73v9zLuG",
+      "type": "Feature",
+      "properties": {
+        "status": "PREGROUP",
+        "options": [],
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "priority": 9,
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:321512971"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "1030863996"
+            ],
+            "spaceId": "NavLinkKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 4"
+          }
+        ],
+        "featureType": "MapTask",
+        "isoCountryCode": "ITA",
+        "@ns:com:here:utm": {
+          "tags": [
+            "Sample text 6"
+          ],
+          "priorityParams": {
+            "backup": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "priority": 9,
+              "slaNormFactor": 432000001
+            },
+            "derived": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "slaNormFactor": 432000001
+            }
+          }
+        },
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416c-4fb4-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment",
+            "isocc_ita",
+            "@admin1_sample6b38",
+            "@admin2_sample4b56",
+            "@admin3_samplea8a4",
+            "@admin4_samplea8a4",
+            "@strnm_sample8a68",
+            "@postalcode_sampledf0d",
+            "@adminlevels_sample9389",
+            "calculated_priority",
+            "category_imp_genone",
+            "audience_internal",
+            "quadkey_2301201230131031",
+            "otm_maptask",
+            "user_type_normal",
+            "skill_level_journeyman",
+            "priority_9",
+            "tool_mapcreator_moderation_category_imp_genone_isocc_ita_user_type_normal",
+            "open_for_grouping",
+            "status_pregroup"
+          ],
+          "uuid": "00000000-2465-40a4-81ac-410000000000",
+          "appId": null,
+          "puuid": "00000000-2464-41bd-81ac-410000000000",
+          "rtcts": 1796698496360,
+          "rtuts": 1796698779668,
+          "space": "utm-e2e:maptask",
+          "action": "UPDATE",
+          "author": null,
+          "deleted": false,
+          "version": 2,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698779668
+        }
+      }
+    }
+  },
+  {
+    "i": 38162801,
+    "commitId": 68232510,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        22.58273,
+        21.84107,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "01QcNTWR73v9zLuG",
+      "type": "Feature",
+      "properties": {
+        "status": "OPEN",
+        "options": [],
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "priority": 9,
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:321512971"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "1030863996"
+            ],
+            "spaceId": "NavLinkKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 4"
+          }
+        ],
+        "featureType": "MapTask",
+        "isoCountryCode": "ITA",
+        "@ns:com:here:utm": {
+          "tags": [
+            "Sample text 6"
+          ],
+          "priorityParams": {
+            "backup": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "priority": 9,
+              "slaNormFactor": 432000001
+            },
+            "derived": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "slaNormFactor": 432000001
+            }
+          }
+        },
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416d-4081-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment",
+            "isocc_ita",
+            "@admin1_sample6b38",
+            "@admin2_sample4b56",
+            "@admin3_samplea8a4",
+            "@admin4_samplea8a4",
+            "@strnm_sample8a68",
+            "@postalcode_sampledf0d",
+            "@adminlevels_sample9389",
+            "calculated_priority",
+            "category_imp_genone",
+            "audience_internal",
+            "quadkey_2301201230131031",
+            "otm_maptask",
+            "user_type_normal",
+            "skill_level_journeyman",
+            "priority_9",
+            "tool_mapcreator_moderation_category_imp_genone_isocc_ita_user_type_normal",
+            "status_open"
+          ],
+          "uuid": "00000000-2465-4171-81ac-410000000000",
+          "appId": null,
+          "puuid": "00000000-2465-40a4-81ac-410000000000",
+          "rtcts": 1796698496360,
+          "rtuts": 1796698796484,
+          "space": "utm-e2e:maptask",
+          "action": "UPDATE",
+          "author": null,
+          "deleted": false,
+          "version": 3,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698796483
+        }
+      }
+    }
+  },
+  {
+    "i": 38162823,
+    "commitId": 68232532,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        20.79394,
+        25.14808,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "02O8KNHDUf47DvE3",
+      "type": "Feature",
+      "properties": {
+        "status": "PREGROUP",
+        "options": [],
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "priority": 10,
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:232235252"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "5278716609"
+            ],
+            "spaceId": "NavLinkKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 3"
+          }
+        ],
+        "featureType": "MapTask",
+        "isoCountryCode": "ITA",
+        "@ns:com:here:utm": {
+          "tags": [
+            "Sample text 6"
+          ],
+          "priorityParams": {
+            "backup": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "priority": 10,
+              "slaNormFactor": 432000001
+            },
+            "derived": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "slaNormFactor": 432000001
+            }
+          }
+        },
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416d-4097-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment",
+            "isocc_ita",
+            "@admin1_sample6b38",
+            "@admin2_sampleff98",
+            "@admin3_samplea2da",
+            "@admin4_samplea2da",
+            "@strnm_samplef9df",
+            "@postalcode_sample96d4",
+            "@adminlevels_samplec05c",
+            "calculated_priority",
+            "category_imp_genone",
+            "audience_internal",
+            "quadkey_1111011212203312",
+            "otm_maptask",
+            "user_type_normal",
+            "skill_level_journeyman",
+            "priority_10",
+            "tool_mapcreator_moderation_category_imp_genone_isocc_ita_user_type_normal",
+            "open_for_grouping",
+            "status_pregroup"
+          ],
+          "uuid": "00000000-2465-4187-81ac-410000000000",
+          "appId": null,
+          "puuid": "00000000-2464-41a6-81ac-410000000000",
+          "rtcts": 1796698496247,
+          "rtuts": 1796698798765,
+          "space": "utm-e2e:maptask",
+          "action": "UPDATE",
+          "author": null,
+          "deleted": false,
+          "version": 2,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698798764
+        }
+      }
+    }
+  },
+  {
+    "i": 38162887,
+    "commitId": 68232596,
+    "geometry": {
+      "type": "Point",
+      "coordinates": [
+        20.79394,
+        25.14808,
+        0
+      ]
+    },
+    "jsondata": {
+      "id": "02O8KNHDUf47DvE3",
+      "type": "Feature",
+      "properties": {
+        "status": "OPEN",
+        "options": [],
+        "headline": [
+          {
+            "lang": "en",
+            "text": "Sample text 1"
+          }
+        ],
+        "priority": 10,
+        "taskType": "CHOICE",
+        "references": [
+          {
+            "ids": [
+              "urn:here::here:RoadSegment:232235252"
+            ],
+            "spaceId": "RoadSegment"
+          },
+          {
+            "ids": [
+              "5278716609"
+            ],
+            "spaceId": "NavLinkKernel"
+          }
+        ],
+        "description": [
+          {
+            "lang": "en",
+            "text": "Sample text 3"
+          }
+        ],
+        "featureType": "MapTask",
+        "isoCountryCode": "ITA",
+        "@ns:com:here:utm": {
+          "tags": [
+            "Sample text 6"
+          ],
+          "priorityParams": {
+            "backup": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "priority": 10,
+              "slaNormFactor": 432000001
+            },
+            "derived": {
+              "dueBy": 2796698484250,
+              "category": 3,
+              "slaNormFactor": 432000001
+            }
+          }
+        },
+        "@ns:com:here:xyz": {
+          "txn": "00000000-416d-40d7-81ac-400000000000",
+          "tags": [
+            "utm_maptask",
+            "taskproducer_gisde",
+            "tool_mapcreator_moderation",
+            "tasktype_imp_gen1_roadsegment",
+            "isocc_ita",
+            "@admin1_sample6b38",
+            "@admin2_sampleff98",
+            "@admin3_samplea2da",
+            "@admin4_samplea2da",
+            "@strnm_samplef9df",
+            "@postalcode_sample96d4",
+            "@adminlevels_samplec05c",
+            "calculated_priority",
+            "category_imp_genone",
+            "audience_internal",
+            "quadkey_1111011212203312",
+            "otm_maptask",
+            "user_type_normal",
+            "skill_level_journeyman",
+            "priority_10",
+            "tool_mapcreator_moderation_category_imp_genone_isocc_ita_user_type_normal",
+            "status_open"
+          ],
+          "uuid": "00000000-2465-41c7-81ac-410000000000",
+          "appId": null,
+          "puuid": "00000000-2465-4187-81ac-410000000000",
+          "rtcts": 1796698496247,
+          "rtuts": 1796698804286,
+          "space": "utm-e2e:maptask",
+          "action": "UPDATE",
+          "author": null,
+          "deleted": false,
+          "version": 3,
+          "createdAt": 1796698484251,
+          "updatedAt": 1796698804285
+        }
+      }
+    }
+  }
+]

@@ -3,6 +3,7 @@ package com.here.naksha.cli;
 import naksha.base.Platform;
 import naksha.model.IReadSession;
 import naksha.model.IStorage;
+import naksha.model.IStreamSession;
 import naksha.model.Naksha;
 import naksha.model.NakshaContext;
 import naksha.model.SessionOptions;
@@ -18,7 +19,9 @@ import naksha.psql.PgConfig;
 import naksha.psql.PgInstanceConfig;
 import org.jetbrains.annotations.NotNull;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -45,16 +48,35 @@ public final class V3TestTarget {
                 master.getDb(), master.getUser(), master.getPassword()) + "\n";
     }
 
+    public @NotNull IStreamSession streamSession() {
+        return storage.newStreamSession(options);
+    }
+
     public @NotNull Map<String, NakshaFeature> read(@NotNull String collection) {
+        return read(collection, false);
+    }
+
+    public @NotNull Map<String, NakshaFeature> read(@NotNull String collection, boolean deleted) {
+        Map<String, NakshaFeature> features = new HashMap<>();
+        for (NakshaFeature f : execute(collection, deleted, false)) features.put(f.getId(), f);
+        return features;
+    }
+
+    public @NotNull List<NakshaFeature> history(@NotNull String collection) {
+        return execute(collection, true, true);
+    }
+
+    private @NotNull List<NakshaFeature> execute(@NotNull String collection, boolean deleted, boolean history) {
         ReadFeatures request = new ReadFeatures();
         request.setCatalogId(catalog);
         request.setCollectionId(collection);
+        request.setQueryDeleted(deleted);
+        request.setQueryHistory(history);
+        if (history) request.setVersions(1000);
         try (IReadSession session = storage.newReadSession(options)) {
             Response response = session.execute(request);
             assertInstanceOf(SuccessResponse.class, response, () -> Platform.toJSON(response));
-            Map<String, NakshaFeature> features = new HashMap<>();
-            for (NakshaFeature f : ((SuccessResponse) response).getFeatures()) features.put(f.getId(), f);
-            return features;
+            return new ArrayList<>(((SuccessResponse) response).getFeatures());
         }
     }
 }
