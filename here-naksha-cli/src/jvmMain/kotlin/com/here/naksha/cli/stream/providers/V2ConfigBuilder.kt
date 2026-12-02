@@ -7,7 +7,7 @@ import naksha.base.illegalState
 import naksha.model.IStorageConfigBuilder
 import naksha.psql.PgInstanceConfig
 
-class V2ConfigBuilder : IStorageConfigBuilder {
+class V2ConfigBuilder(private val envPrefix: String = "NAKSHA_STREAM_V2_") : IStorageConfigBuilder {
     private enum class Field(val prompt: String, val fallback: String?) {
         HOST("PostgreSQL host", "localhost"),
         DB("Database", "naksha"),
@@ -38,7 +38,7 @@ class V2ConfigBuilder : IStorageConfigBuilder {
     override val defaultAnswer: String?
         get() {
             val field = current
-            return System.getenv("NAKSHA_STREAM_V2_${field.name}")
+            return System.getenv("$envPrefix${field.name}")
                 ?: field.fallback
         }
 

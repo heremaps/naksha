@@ -1,0 +1,162 @@
+package com.here.naksha.cli;
+
+import com.here.naksha.cli.stream.CliContext;
+import com.here.naksha.cli.stream.StorageProviders;
+import naksha.base.Platform;
+import naksha.model.IStorage;
+import naksha.model.Naksha;
+import naksha.model.NakshaContext;
+import naksha.model.objects.NakshaStorage;
+import naksha.psql.PgConfig;
+import naksha.psql.PgInstanceConfig;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import picocli.CommandLine;
+
+import java.io.BufferedReader;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.PrintWriter;
+import java.io.StringReader;
+import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.DriverManager;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class V1StreamSmokeTest {
+    private static final String TABLE = "data";
+    private static final int HEAD = 30;
+    private static final int UPDATED = 5;
+    private static final int DELETED = 3;
+    private static final int ALL = HEAD + DELETED + UPDATED + DELETED;
+    private static PgInstanceConfig master;
+
+    @TempDir
+    Path home;
+
+    private String schema;
+
+    private record Run(int exitCode, String out, String err) {}
+
+    @BeforeAll
+    static void installV1() throws SQLException, IOException {
+        NakshaContext.currentContext().withAppId("v1-smoke");
+        String url = System.getenv("NAKSHA_TEST_PSQL_DB_URL");
+        if (url != null) {
+            master = PgInstanceConfig.PgInstanceConfig_C.fromUri(url);
+        } else {
+            NakshaStorage config = NakshaStorage.fromJSON("{\"id\":\"" + Platform.getTestStorageId() + "\",\"className\":\"naksha.psql.PsqlTestStorage\"}");
+            IStorage storage = Naksha.useStorage(config);
+            master = Platform.javaProxy(storage.getConfig().platformObject(), PgConfig.class).getMaster();
+        }
+        String sql;
+        try (InputStream in = V1StreamSmokeTest.class.getResourceAsStream("/v1/naksha_ext.sql")) {
+            sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        try (Connection c = connect(); Statement st = c.createStatement()) {
+            st.execute("CREATE EXTENSION IF NOT EXISTS hstore");
+            st.execute(sql);
+            st.execute("SELECT xyz_config.naksha_tx_ensure()");
+        }
+    }
+
+    private static Connection connect() throws SQLException {
+        return DriverManager.getConnection("jdbc:postgresql://" + master.getHost() + ":" + master.getPort() + "/" + master.getDb() + "?sslmode=disable",
+                master.getUser(), master.getPassword());
+    }
+
+    @BeforeEach
+    void seed() throws SQLException {
+        schema = "v1smoke_" + UUID.randomUUID().toString().replace("-", "");
+        try (Connection c = connect(); Statement st = c.createStatement()) {
+            st.execute("CREATE SCHEMA " + schema);
+            st.execute("SELECT xyz_config.naksha_space_ensure_with_history('" + schema + "', '" + TABLE + "')");
+            st.execute("SELECT xyz_config.naksha_space_enable_history('" + schema + "', '" + TABLE + "')");
+            insert(st, 0, HEAD + DELETED);
+            st.execute("UPDATE " + schema + "." + TABLE + " SET jsondata = jsonb_set(jsondata, '{properties,name}', '\"updated\"') "
+                    + "WHERE (jsondata->>'id')::int < " + UPDATED);
+            st.execute("DELETE FROM " + schema + "." + TABLE + " WHERE (jsondata->>'id')::int >= " + HEAD);
+        }
+    }
+
+    @AfterEach
+    void dropSchema() throws SQLException {
+        try (Connection c = connect(); Statement st = c.createStatement()) {
+            st.execute("DROP SCHEMA IF EXISTS " + schema + " CASCADE");
+        }
+    }
+
+    private void insert(Statement st, int from, int count) throws SQLException {
+        st.execute("INSERT INTO " + schema + "." + TABLE + " (jsondata, geo) SELECT jsonb_build_object('id', n::text, 'type', 'Feature', "
+                + "'properties', jsonb_build_object('name', 'created')), ST_SetSRID(ST_MakePoint(n % 180, n % 90, 0), 4326) "
+                + "FROM generate_series(" + from + ", " + (from + count - 1) + ") n");
+    }
+
+    private Run run(String input, String... args) {
+        CliContext ctx = new CliContext(StorageProviders.load(), home, new BufferedReader(new StringReader(input)), null);
+        StringWriter out = new StringWriter();
+        StringWriter err = new StringWriter();
+        CommandLine cmd = new CommandLine(new NakshaCliCommand(), new CommandFactory(() -> ctx));
+        cmd.setOut(new PrintWriter(out));
+        cmd.setErr(new PrintWriter(err));
+        int code = cmd.execute(args);
+        return new Run(code, out.toString(), err.toString());
+    }
+
+    private void createStream(boolean history, boolean deleted) {
+        String v1 = String.join("\n", master.getHost(), master.getDb(), String.valueOf(master.getPort()),
+                master.getUser(), master.getPassword()) + "\n";
+        assertOk(run(v1, "config", "create", "--name", "src", "--provider", "naksha-v1"));
+        assertOk(run("", "config", "create", "--name", "null", "--provider", "null"));
+        String answers = String.join("\n", "src", schema, TABLE, "null", "", "", "",
+                history ? "" : "n", deleted ? "" : "n", "n", "7") + "\n";
+        assertOk(run(answers, "stream", "create", "--name", "smoke"));
+    }
+
+    private static void assertOk(Run r) {
+        assertEquals(0, r.exitCode(), r.out() + r.err());
+    }
+
+    private void assertCopied(int tuples, String... args) {
+        Run r = run("", args);
+        assertOk(r);
+        assertTrue(r.out().contains("Success! Copied " + tuples + " tuples."), r.out());
+    }
+
+    @Test
+    void syncAndContinueWithNewData() throws SQLException {
+        createStream(true, true);
+
+        assertCopied(ALL, "sync", "smoke");
+        assertCopied(0, "sync", "smoke", "--continue");
+
+        try (Connection c = connect(); Statement st = c.createStatement()) {
+            insert(st, 1000, 10);
+        }
+        assertCopied(10, "sync", "smoke", "--continue");
+    }
+
+    @ParameterizedTest(name = "history={0}, deleted={1}")
+    @CsvSource({
+            "true,  true,  " + ALL,
+            "true,  false, " + (ALL - DELETED),
+            "false, true,  " + (HEAD + DELETED),
+            "false, false, " + HEAD,
+    })
+    void syncHistoryAndDeletedOptions(boolean history, boolean deleted, int expected) {
+        createStream(history, deleted);
+
+        assertCopied(expected, "sync", "smoke");
+    }
+}
