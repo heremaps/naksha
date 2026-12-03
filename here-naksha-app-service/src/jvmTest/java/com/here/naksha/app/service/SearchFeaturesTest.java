@@ -21,6 +21,7 @@ package com.here.naksha.app.service;
 import static com.here.naksha.app.common.CommonApiTestSetup.setupHandlerAndSpace;
 import static com.here.naksha.app.common.TestUtil.loadFileOrFail;
 import static com.here.naksha.app.common.TestUtil.urlEncoded;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import com.here.naksha.app.common.ApiTest;
 import com.here.naksha.app.common.NakshaTestWebClient;
@@ -29,6 +30,7 @@ import java.io.IOException;
 import java.net.URISyntaxException;
 import java.net.http.HttpResponse;
 import java.util.UUID;
+import org.json.JSONObject;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -271,5 +273,25 @@ class SearchFeaturesTest extends ApiTest {
         .hasStatus(200)
         .hasStreamIdHeader(streamId)
         .hasJsonBody(expectedBodyPart, "Get Feature response body doesn't match");
+  }
+
+  @Test
+  void tc1011_testSearchRejectsSqlInjectionInPropertyKey() throws Exception {
+    final String streamId = UUID.randomUUID().toString();
+    final String attackKey = "p.a.b\\.) IS NULL AND (? IS NOT NULL) AND (1=1))-- ";
+    final String query = urlEncoded(attackKey) + "=1";
+
+    final HttpResponse<String> response =
+        nakshaClient.get("hub/spaces/" + SPACE_ID + "/search?" + query, streamId);
+
+    ResponseAssertions.assertThat(response)
+        .hasStatus(400)
+        .hasStreamIdHeader(streamId)
+        .hasJsonBody("""
+            {"type":"ErrorResponse", "error":"IllegalArgument"}
+            """);
+    assertEquals(
+        "Unsupported prop key supplied: p.a.b\\.)",
+        new JSONObject(response.body()).getString("errorMessage"));
   }
 }

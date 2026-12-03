@@ -20,6 +20,7 @@ import com.here.naksha.lib.core.util.ValueList;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Pattern;
 import naksha.base.NakshaError;
 import naksha.base.NakshaException;
 import naksha.model.objects.NakshaFeature;
@@ -39,6 +40,7 @@ import org.jetbrains.annotations.Nullable;
 public class PropertyQueryUtil {
 
   private static final String NULL_PROP_VALUE = ".null";
+  private static final Pattern ALLOWED_PROPERTY_NAME = Pattern.compile("[a-zA-Z0-9@:_-]+");
   private static final String SHORT_PROP_PREFIX = "p.";
   private static final String FULL_PROP_PREFIX = Property.PROPERTIES + ".";
   private static final String SHORT_XYZ_PROP_PREFIX = "f.";
@@ -136,6 +138,14 @@ public class PropertyQueryUtil {
     final String[] propPath = expandKeyToRealJsonPath(propKey);
     if (propPath == null) {
       return null;
+    }
+
+    // whitelist allowed characters in each path segment to prevent SQL injection through property names
+    for (final String segment : propPath) {
+      if (!ALLOWED_PROPERTY_NAME.matcher(segment).matches()) {
+        throw new NakshaException(
+            NakshaError.ILLEGAL_ARGUMENT, "Unsupported prop key supplied: %s".formatted(propKey));
+      }
     }
 
     // iterate through all given values for a key
