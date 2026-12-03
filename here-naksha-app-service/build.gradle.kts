@@ -62,8 +62,8 @@ tasks {
         archiveVersion = project.version.toString()
 
 //        mustRunAfter("testCodeCoverageReport")
-        filesMatching("META-INF/services/**") { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
-        mergeServiceFiles()
+//
+//        mergeServiceFiles()
 //        isZip64 = true
 
         manifest {

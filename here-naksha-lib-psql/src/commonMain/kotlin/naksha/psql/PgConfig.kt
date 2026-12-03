@@ -39,7 +39,7 @@ class PgConfig() : NakshaStorage() {
       PgInstanceConfigList() }
     private val BOOLEAN_FALSE = NullableProperty<PgConfig, Boolean>(Boolean::class) { _, _ -> false }
     private val BOOLEAN_TRUE = NotNullProperty<PgConfig, Boolean>(Boolean::class) { _, _ -> true }
-    private val CRON_SSL_MODE = NotNullProperty<PgConfig, String>(String::class) { _, _ -> "prefer" }
+    private val CRON_SSL_MODE = NotNullProperty<PgConfig, String>(String::class) { _, _ -> "verify-full" }
     private val STRING_NULL = NullableProperty<PgConfig, String>(String::class)
   }
 
@@ -132,7 +132,7 @@ class PgConfig() : NakshaStorage() {
   var maintenanceJobs: Boolean by BOOLEAN_TRUE
 
   /**
-   * TLS policy for JVM scheduling connections and server-side dblink. Defaults to prefer. Explicit disable, allow, prefer, require, verify-ca and verify-full policies are preserved; verified modes require the normal client/server trust configuration.
+   * TLS policy for the independent JVM scheduling connections. Defaults to verify-full using pgJDBC's normal certificate trust configuration; disable is an explicit opt-out intended only for isolated local tests. No automatic plaintext fallback is permitted.
    * @since 3.0
    */
   var maintenanceSslMode: String by CRON_SSL_MODE
