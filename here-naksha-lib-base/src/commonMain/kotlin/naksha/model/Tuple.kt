@@ -472,9 +472,10 @@ data class Tuple @JvmOverloads constructor(
                 // Write the (possibly processor-derived) value back so the encoder emits a reference
                 // into the members-book for it; server-stamped members (app_id, author, ...) are absent
                 // from the client feature otherwise and would be missing from the encoded blob.
-                // The change counter is derived from stored state on update, never retained as a client literal.
+                // The change counter and update timestamp are server-managed, never retained as client literals.
                 val fixedMember = memberName == TN || memberName == NEXT_VERSION || memberName == ORIGIN ||
-                    memberName == GLOBAL_BOOK_FN || memberName == StandardMembers.Id.name || memberName == CHANGE_COUNT
+                    memberName == GLOBAL_BOOK_FN || memberName == StandardMembers.Id.name || memberName == CHANGE_COUNT ||
+                    memberName == XyzMembers.XyzUpdatedAt.name
                 val retain = if (honorRetain && !fixedMember) retainOverride ?: entry?.retain ?: member!!.retain else null
                 val keepInline = retain == MemberRetain.ALWAYS ||
                     retain == MemberRetain.ON && originalValue != null && !sameRetainedValue(originalValue, memberValue)
