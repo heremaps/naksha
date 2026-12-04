@@ -27,6 +27,7 @@ kotlin {
                 api(project(":here-naksha-lib-diff"))
                 api(project(":here-naksha-handler-activitylog"))
                 api(project(":here-naksha-lib-mm-util"))
+                implementation(project(":here-naksha-lib-auth"))
 
                 implementation(libs.commons.lang3)
                 implementation(libs.otel)
@@ -61,8 +62,8 @@ tasks {
         archiveVersion = project.version.toString()
 
 //        mustRunAfter("testCodeCoverageReport")
-//
-//        mergeServiceFiles()
+        filesMatching("META-INF/services/**") { duplicatesStrategy = DuplicatesStrategy.INCLUDE }
+        mergeServiceFiles()
 //        isZip64 = true
 
         manifest {

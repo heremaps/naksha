@@ -47,6 +47,8 @@ class PgCronIntegrationTest {
       assertEquals(1, scalar(control, "SELECT count(*) FROM cron.job WHERE jobname = '${PgCron.CLEANUP}'"))
       assertEquals(0, scalar(control, "SELECT count(*) FROM cron.job WHERE database = ${PgUtil.quoteLiteral(plainName)}"))
       assertEquals(PgCron.SCHEDULE, text(control, "SELECT schedule FROM cron.job WHERE jobid = $firstJob"))
+      assertEquals(base.db, text(control, "SELECT database FROM cron.job WHERE jobid = $firstJob"))
+      assertTrue(text(control, "SELECT command FROM cron.job WHERE jobid = $firstJob").contains("dblink_exec"))
       assertFalse(text(control, "SELECT command FROM cron.job WHERE jobid = $firstJob").contains(base.password))
 
       // Repeated and independent concurrent reconciliation preserves IDs and does not create duplicates.
@@ -65,7 +67,7 @@ class PgCronIntegrationTest {
       val retryName = "naksha_cron_retry_$suffix"
       sql(control, "CREATE DATABASE ${PgUtil.quoteIdent(retryName)} TEMPLATE template0")
       val reserved = PgCron.PREFIX + databaseOid(control, retryName)
-      val conflict = text(control, "SELECT cron.schedule_in_database(${PgUtil.quoteLiteral(reserved)}, '0 0 1 1 *', 'SELECT 1', ${PgUtil.quoteLiteral(retryName)})").toLong()
+      val conflict = text(control, "SELECT cron.schedule(${PgUtil.quoteLiteral(reserved)}, '0 0 1 1 *', 'SELECT 1')").toLong()
       val retry = RetryStorage()
       val retryConfig = configuration(base, retryName, "cron_retry")
       val setupFailure = assertFailsWith<NakshaException> { retry.open(retryConfig) }
@@ -107,7 +109,7 @@ class PgCronIntegrationTest {
         sql(control, "SELECT cron.alter_job($firstJob, schedule := ${PgUtil.quoteLiteral(PgCron.SCHEDULE)})")
         val topology = text(target, "SELECT string_agg(oid::text, ',' ORDER BY oid) FROM pg_class WHERE relnamespace = ${PgUtil.quoteLiteral(schema)}::regnamespace")
         val command = text(control, "SELECT command FROM cron.job WHERE jobid = $firstJob")
-        sql(target, command)
+        sql(control, command)
         assertEquals(topology, text(target, "SELECT string_agg(oid::text, ',' ORDER BY oid) FROM pg_class WHERE relnamespace = ${PgUtil.quoteLiteral(schema)}::regnamespace"), "No-op sweep must not recreate physical relations")
         assertEquals(functionOid, text(target, function), "Sweeps must not reinstall their runtime")
 
@@ -115,16 +117,19 @@ class PgCronIntegrationTest {
         DriverManager.getConnection(targetUrl).use { blocker ->
           blocker.autoCommit = false
           sql(blocker, "SELECT pg_advisory_xact_lock(1852531051, 1835100526)")
-          sql(target, command)
+          sql(control, command)
           assertEquals("0", text(target, "SELECT \"naksha~admin\".naksha_maintain()"), "The manual wrapper must share the same nonblocking sweep guard")
           blocker.rollback()
         }
         assertFailsWith<NakshaException> { PgCron.ensure(instance, Id("not_this_storage"), "disable") }
-        assertFailsWith<NakshaException> { PgCron.ensure(instance, first.id, "prefer") }
+        assertFailsWith<NakshaException> { PgCron.ensure(instance, first.id, "invalid-mode") }
       }
 
       // Unrelated jobs must survive cleanup, even when their database disappears.
-      val unrelated = text(control, "SELECT cron.schedule_in_database('unrelated_$suffix', '0 0 1 1 *', 'SELECT 1', ${PgUtil.quoteLiteral(plainName)})").toLong()
+      val unrelated = text(control, "SELECT cron.schedule('unrelated_$suffix', '0 0 1 1 *', 'SELECT 1')").toLong()
+      control.prepareStatement("UPDATE cron.job SET database = ? WHERE jobid = ?").use { query ->
+        query.setString(1, plainName); query.setLong(2, unrelated); query.executeUpdate()
+      }
       sql(control, "DROP DATABASE ${PgUtil.quoteIdent(plainName)}")
       sql(control, "DROP DATABASE ${PgUtil.quoteIdent(secondName)} WITH (FORCE)")
       sql(control, "CREATE DATABASE ${PgUtil.quoteIdent(secondName)} TEMPLATE template0")
@@ -137,9 +142,11 @@ class PgCronIntegrationTest {
       sql(control, "SELECT cron.alter_job($cleanupJob, schedule := ${PgUtil.quoteLiteral(PgCron.SCHEDULE)})")
       assertEquals(1, scalar(control, "SELECT count(*) FROM cron.job WHERE jobid = $unrelated"))
       assertEquals(1, scalar(control, "SELECT count(*) FROM cron.job WHERE jobid = $firstJob"))
+      assertEquals(0, scalar(control, "SELECT count(*) FROM pg_foreign_server WHERE srvname = ${PgUtil.quoteLiteral(PgCron.PREFIX + secondOid)}"))
       first.removeMaintenanceJob()
       first.removeMaintenanceJob()
       assertEquals(0, scalar(control, "SELECT count(*) FROM cron.job WHERE jobid = $firstJob"))
+      assertEquals(0, scalar(control, "SELECT count(*) FROM pg_foreign_server WHERE srvname = ${PgUtil.quoteLiteral(PgCron.PREFIX + firstOid)}"))
       assertEquals(1, scalar(control, "SELECT count(*) FROM cron.job WHERE jobname = '${PgCron.CLEANUP}'"))
       sql(control, "SELECT cron.unschedule($unrelated)")
     }
@@ -158,7 +165,7 @@ class PgCronIntegrationTest {
     maintenanceSslMode = "disable"
   }
 
-  private fun targetUrl(base: PgInstanceConfig, name: String): String = base.copy<PgInstanceConfig>().withDb(name).toString().replace("ssl=true", "ssl=false")
+  private fun targetUrl(base: PgInstanceConfig, name: String): String = base.copy<PgInstanceConfig>().withDb(name).toJdbcUri(true).replace("ssl=true", "ssl=false")
 
   private fun write(storage: PgStorage, request: WriteRequest) {
     storage.newWriteSession(Naksha.useAdminOptions()).use { session ->

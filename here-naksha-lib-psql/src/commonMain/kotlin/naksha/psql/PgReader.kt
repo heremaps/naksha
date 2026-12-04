@@ -97,9 +97,14 @@ private class PgHistoryFeatureTuple(tn: TupleNumber, private val nextVersion: Lo
     override fun onTupleLoaded() {
         val cached = tuple ?: return
         if (cached.nextVersion == nextVersion) return
+        val rowData = cached.rowData
+        if (rowData != null) {
+            tuple = cached.copy(rowData = rowData.copy(nextVersion = nextVersion))
+            return
+        }
         // Never publish snapshot-specific metadata to the shared cache; the successor may be rolled back.
         val members = MemberValuesBook.copyOf(cached.membersBook)
         members.setNamedValue(NEXT_VERSION, nextVersion)
-        tuple = Tuple(cached.featureBytes, members)
+        tuple = cached.copy(membersBook = members)
     }
 }

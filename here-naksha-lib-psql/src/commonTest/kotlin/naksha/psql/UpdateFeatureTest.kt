@@ -7,6 +7,7 @@ import naksha.base.TupleNumber
 import naksha.base.Version
 import naksha.model.*
 import naksha.model.objects.NakshaFeature
+import naksha.model.objects.XyzMembers
 import naksha.model.request.*
 import naksha.psql.assertions.NakshaFeatureFluidAssertions.Companion.assertThatFeature
 import kotlin.test.*
@@ -93,6 +94,7 @@ class UpdateFeatureTest : PgTestBase(collection = null, catalogId = "") {
         // UPDATE FEATURE
         val featureToUpdate = writtenFeature.copy<NakshaFeature>(true).apply {
             properties["new_attr"] = "some_value"
+            properties.xyz.setRaw("updatedAt", 1000L)
         }
         val updateFeaturesReq = WriteRequest().add(
             Write().updateFeature(collection, featureToUpdate, true)
@@ -102,6 +104,7 @@ class UpdateFeatureTest : PgTestBase(collection = null, catalogId = "") {
         val updatedFeature = assertNotNull(updateFeatureResp.features[0])
         assertEquals(initialFeature.id, updatedFeature.id)
         assertEquals(2, updatedFeature.properties.xyz.changeCount)
+        assertTrue(updatedFeature.properties.xyz.updatedAt > 1000L, "the update must replace the stale client timestamp")
 
         // READ FEATURE HISTORY
         Naksha.cache.clear()
@@ -131,7 +134,11 @@ class UpdateFeatureTest : PgTestBase(collection = null, catalogId = "") {
         assertNotEquals(createdTuple.featureBytes, updatedTuple.featureBytes)
         assertEquals(createdTuple.getByteArray(naksha.model.objects.XyzMembers.XyzReferencePoint), updatedTuple.getByteArray(naksha.model.objects.XyzMembers.XyzReferencePoint))
         assertNull(createdTuple.decodeFeature(null)?.properties["new_attr"])
-        assertEquals("some_value", updatedTuple.decodeFeature(null)?.properties["new_attr"])
+        val decodedUpdate = updatedTuple.decodeFeature(null)
+        assertEquals("some_value", decodedUpdate.properties["new_attr"])
+        val storedUpdatedAt = assertNotNull(XyzMembers.XyzUpdatedAt.get(updatedTuple))
+        assertEquals(storedUpdatedAt, decodedUpdate.properties.xyz.updatedAt)
+        assertEquals(storedUpdatedAt, updatedFeature.properties.xyz.updatedAt)
         assertEquals(createdTuple.getLong(naksha.model.objects.XyzMembers.XyzCreatedAt)?.let { if (it == 0L) null else it } ?: createdTuple.getLong(naksha.model.objects.XyzMembers.XyzUpdatedAt), updatedTuple.getLong(naksha.model.objects.XyzMembers.XyzCreatedAt)?.let { if (it == 0L) null else it })
         assertNotEquals(updatedTuple.getLong(naksha.model.objects.XyzMembers.XyzCreatedAt), updatedTuple.getLong(naksha.model.objects.XyzMembers.XyzUpdatedAt))
         assertNotNull(createdTuple.getLong(naksha.model.objects.XyzMembers.XyzCreatedAt))

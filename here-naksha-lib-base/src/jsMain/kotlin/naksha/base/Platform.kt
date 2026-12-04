@@ -765,11 +765,7 @@ return value;
          * @return the MD5 hash, being a byte-array with size 16 (128-bit).
          */
         @JsStatic
-        actual fun md5(text: String): ByteArray {
-            if (isPlv8()) return js("plv8.execute(\"SELECT public.digest(\$1,'md5') as i\",[text])[0].i").unsafeCast<ByteArray>()
-            // TODO: Use SubtleCrypto-API in the browser: https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto
-            throw UnsupportedOperationException("md5 is not implemented in the current environment")
-        }
+        actual fun md5(text: String): ByteArray = JsMd5.digest(text.encodeToByteArray())
 
         /**
          * Calculates the MD5 hash about the given text.
@@ -779,11 +775,7 @@ return value;
          */
         @JsName("md5Bytes")
         @JsStatic
-        actual fun md5(bytes: ByteArray): ByteArray {
-            if (isPlv8()) return js("plv8.execute(\"SELECT public.digest(\$1,'md5') as i\",[bytes])[0].i").unsafeCast<ByteArray>()
-            // TODO: Use SubtleCrypto-API in the browser: https://developer.mozilla.org/en-US/docs/Web/API/SubtleCrypto
-            throw UnsupportedOperationException("md5 is not implemented in the current environment")
-        }
+        actual fun md5(bytes: ByteArray): ByteArray = JsMd5.digest(bytes)
 
         /**
          * Compress bytes.
@@ -818,6 +810,14 @@ return value;
         actual fun gzipDeflate(raw: ByteArray): ByteArray {
             if (isPlv8()) return js("new Int8Array(require('pako').gzip(new Uint8Array(raw)))").unsafeCast<ByteArray>()
             // TODO: Use Stream-API in the browser: https://developer.mozilla.org/en-US/docs/Web/API/Streams_API
+            throw UnsupportedOperationException("gzipDeflate is not implemented in the current environment")
+        }
+
+        @JsStatic
+        actual fun gzipDeflateAtLevel(raw: ByteArray, level: Int): ByteArray {
+            if (level !in 1..9) throw illegalArg("GZIP level must be 1–9")
+            if (level == 6) return gzipDeflate(raw)
+            if (isPlv8()) return js("new Int8Array(require('pako').gzip(new Uint8Array(raw), {level: level}))").unsafeCast<ByteArray>()
             throw UnsupportedOperationException("gzipDeflate is not implemented in the current environment")
         }
 
@@ -917,6 +917,20 @@ return {
 
         @JsStatic
         actual fun yield() {
+        }
+
+        actual var maxParallelWorkers: Int
+            get() = 1
+            set(value) {
+                if (value < 1) throw illegalArg("At least one parallel participant is required")
+            }
+
+        actual fun <A, Z> runParallelAdaptive(
+            a: Array<A>, o: Array<Z?>, sampleCount: Int, targetChunkNs: Long,
+            prepareWorkers: Fn1<Array<Fn1<Z?, A>>?, Int>?, process: Fn1<Z?, A>,
+        ): Array<Z?> {
+            if (sampleCount <= 0 || targetChunkNs <= 0) throw illegalArg("Sample count and target chunk duration must be positive")
+            return runParallel(a, o, process)
         }
 
         actual fun <A, Z> runParallel(a: Array<A>, o: Array<Z?>, process: Fn1<Z?, A>): Array<Z?> {

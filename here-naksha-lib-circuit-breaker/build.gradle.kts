@@ -9,7 +9,7 @@ kotlin {
     sourceSets {
         jvmMain {
             dependencies {
-                api(project(":here-naksha-lib-model"))
+                api(project(":here-naksha-lib-base"))
                 api(libs.resilience4j.circuitbreaker)
                 implementation(libs.slf4j.api)
                 implementation(libs.jetbrains.annotations)

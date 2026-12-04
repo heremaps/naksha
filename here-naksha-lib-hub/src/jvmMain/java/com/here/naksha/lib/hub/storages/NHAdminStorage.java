@@ -22,7 +22,6 @@ import naksha.base.Id;
 import naksha.base.PlatformLock;
 import naksha.base.fn.Fn1;
 import naksha.base.fn.Fx1;
-import naksha.jbon.JbDictionary;
 import naksha.model.*;
 import naksha.base.NakshaError;
 import naksha.base.NakshaException;
@@ -89,16 +88,6 @@ public class NHAdminStorage implements IStorage {
 
   public @NotNull DataEncoding getDataEncoding(@Nullable Object feature, @Nullable Object context) {
     throw new UnsupportedOperationException("Not supported by NHAdminStorage");
-  }
-
-  @Override
-  public @Nullable JbDictionary getDictionary(@NotNull String id) {
-    return psqlStorage.getDictionary(id);
-  }
-
-  @Override
-  public @Nullable JbDictionary getEncodingDictionary(@Nullable Object feature, @Nullable Object context) {
-    return psqlStorage.getEncodingDictionary(feature, context);
   }
 
   @Override

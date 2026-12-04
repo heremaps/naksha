@@ -630,6 +630,9 @@ expect class Platform {
          */
         fun gzipDeflate(raw: ByteArray): ByteArray
 
+        /** Compress bytes at a caller-selected GZIP level (1–9). @since 3.0 */
+        fun gzipDeflateAtLevel(raw: ByteArray, level: Int): ByteArray
+
         /**
          * Decompress bytes.
          * @param compressed the bytes to decompress.
@@ -721,7 +724,7 @@ expect class Platform {
         /**
          * Executes the given `process` function in parallel for the given input data.
          *
-         * On older JVMs this will use a thread pool, on newer JMVs virtual threads, while in JavaScript the processing is simply sequential. Note that the order in which the input is processed is random, while the output array is ordered the same way as the input.
+         * On the JVM this submits one task per entry; in JavaScript it runs sequentially. For duration-based scheduling use [runParallelAdaptive]. Results are ordered like the input.
          * @param a the input array, must not contain `null` entries.
          * @param o the output array to fill, if smaller than `a` a copy will be made, if too large, the end will be filled with `null`.
          * @param process the method to process the given data and to produce the output, invoked in parallel if possible.
@@ -729,5 +732,18 @@ expect class Platform {
          * @since 3.0
          */
         fun <A, Z> runParallel(a: Array<A>, o: Array<Z?>, process: Fn1<Z?, A>): Array<Z?>
+
+        /** Maximum participants per adaptive CPU call, including the caller. JavaScript always runs serially. @since 3.0 */
+        var maxParallelWorkers: Int
+
+        /**
+         * Run CPU work in input order in the result. Measure up to [sampleCount] inputs on the caller and keep their results. Use the median time per input to split the remaining work into chunks of approximately [targetChunkNs]. When a single chunk suffices, finish on the caller without submitting work. [prepareWorkers] runs on the caller before dispatch, receives the number of background workers, and can supply isolated processors or return null to decline parallelism.
+         * @since 3.0
+         */
+        fun <A, Z> runParallelAdaptive(
+            a: Array<A>, o: Array<Z?>, sampleCount: Int, targetChunkNs: Long = 25_000_000L,
+            prepareWorkers: Fn1<Array<Fn1<Z?, A>>?, Int>? = null,
+            process: Fn1<Z?, A>,
+        ): Array<Z?>
     }
 }

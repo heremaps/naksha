@@ -1,5 +1,15 @@
 # Introduction
 
+## JBON2 feature storage
+
+A Naksha tuple represents a stored row; it does not have a dedicated JBON2 wire tag. The headerless `feature` column contains one JBON2 Object followed by at most one anonymous local Book. The Object size locates the suffix, and the reader rejects a different root, a non-local suffix, or extra bytes. The whole payload may be wrapped in client-side GZIP; split it only after inflating. PostgreSQL stores the `feature` column as `STORAGE EXTERNAL` rather than compressing it again. Geometry stays in a separate TWKB column. An empty tombstone has no feature payload.
+
+The fixed row columns are `fn`, `version`, `nv`, `gbfn`, `id`, and `feature`. `fn` stores the sortable feature ordinal. The tuple number (`tn`) is derived from row identity, `nv` stores the next version (HEAD is `9_007_199_254_740_991`), and a numeric feature ID can be derived from its feature number rather than storing text in `id`. The reader obtains the members book from the relocated custom columns in the collection's canonical slot order. Fixed columns are not custom slots.
+
+An immutable global book is a `naksha.Book` feature in `naksha~admin` / `naksha~books` with CREATE version `4`. It belongs to the same database as the row. `gbfn` is its logical feature number, and is NULL when the feature payload did not emit a global-book reference. The reader uses the stored `gbfn`, not the current collection default. The default only affects future writes. Members and global books are provided separately for decoding; neither is appended to the feature payload.
+
+The logical feature is the resolved Object, not the suffix or separate row metadata. SQL inspection with `"naksha~admin".naksha_feature(t.*)` reconstructs the feature using the stored row and its book dependencies. See the [JBON2 spec](../docs/latest/JBON2.md) for wire types and [testing notes](../docs/testing.md) for inspection examples and compression benchmarks. Client GZIP is the production choice; LZ4 figures are retained as historical benchmark context.
+
 ## Disable IntelliJ Auto-Formatter
 Please, disable IntelliJ Auto-Formatter, it sucks unbelievable:
 - Open (File|IntellilJ IDEA on Mac)

@@ -12,6 +12,7 @@ target/
 build/
 file-uploads/
 /static/
+/here-naksha-lib-base/src/jvmMain/resources/version.json
 /here-naksha-lib-model/src/jvmMain/resources/version.json
 release.properties
 /xyz-handler-http/src/jvmTest/resources/endpoint
@@ -22,7 +23,7 @@ release.properties
 .DS_Store
 # To be added later
 /here-naksha-lib-log
-# Local links to the shared Naksha workspace (also ignore directory copies).
+# Local checkout links to the Naksha workspace and the user's private vault.
 /.claude
 /ai
 /vault

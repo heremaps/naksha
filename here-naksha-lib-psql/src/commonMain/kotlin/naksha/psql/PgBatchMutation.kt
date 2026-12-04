@@ -83,9 +83,7 @@ internal class PgBatchMutation(
     validate(inputs)
     if (inputs.isEmpty()) return emptyList()
     rows.size = inputs.size
-    val modes = arrayOfNulls<Int>(inputs.size)
-    val expectations = arrayOfNulls<String>(inputs.size)
-    val emptyFlags = arrayOfNulls<Boolean>(inputs.size)
+    var optimistic = true
     for (i in inputs.indices) {
       val input = inputs[i]
       if (input.tuple != null) rows.setRow(i, input.tuple)
@@ -94,18 +92,14 @@ internal class PgBatchMutation(
         rows.setColumn("version", i, input.version)
         rows.setColumn("nv", i, head)
       }
-      modes[i] = input.op.code
-      expectations[i] = input.expected?.version?.toString()
-      emptyFlags[i] = input.emptyTombstone
+      if (input.op != PgMutationOp.CREATE && input.op != PgMutationOp.UPSERT) optimistic = false
     }
-    val types = arrayOf(*rows.typeNames(), "int4[]", "text[]", "bool[]")
-    val arguments = arrayOf(*rows.values(), modes, expectations, emptyFlags)
+    val columnTypes = rows.typeNames()
+    val columnArguments = rows.values()
     try {
-      var optimistic = true
-      for (input in inputs) if (input.op != PgMutationOp.CREATE && input.op != PgMutationOp.UPSERT) optimistic = false
       if (optimistic) {
         try {
-          val result = optimisticInsert(conn, arguments, types, inputs)
+          val result = optimisticInsert(conn, columnArguments, columnTypes, inputs)
           if (result != null) return result
         } catch (failure: Throwable) {
           // The fast attempt has already rolled back. Classify committed HEADs before surfacing candidate conversion/constraint errors, retaining duplicate-CREATE error precedence.
@@ -113,6 +107,12 @@ internal class PgBatchMutation(
           if (state == null || !(state.startsWith("22") || state.startsWith("23"))) throw failure
         }
       }
+      // Only the fallback needs operation details and input ordinality.
+      val modes = Array(inputs.size) { inputs[it].op.code }
+      val expectations = Array(inputs.size) { inputs[it].expected?.version?.toString() }
+      val emptyFlags = Array(inputs.size) { inputs[it].emptyTombstone }
+      val types = arrayOf(*columnTypes, "int4[]", "text[]", "bool[]")
+      val arguments = arrayOf(*columnArguments, modes, expectations, emptyFlags)
       val sql = sql()
       var retryIndex = 0
       var retryActual: Long? = null
@@ -150,7 +150,7 @@ internal class PgBatchMutation(
 
   /** All-returned CREATE candidates need no HEAD classification. Partial results roll back this attempt before the full CTE rechecks a fresh snapshot. */
   private fun optimisticInsert(conn: PgConnection, arguments: Array<Any?>, types: Array<String>, inputs: List<PgMutationInput>): List<PgMutationResult>? {
-    val input = inputSql()
+    val input = "SELECT ${rows.decodedColumns()} FROM UNNEST(${rows.placeholders()}) AS i($names)"
     val sql = "WITH input AS ($input) INSERT INTO $root ($names) SELECT $names FROM input ORDER BY fn " +
       "ON CONFLICT (fn, nv) DO NOTHING RETURNING fn::text AS ${q(rawFn)}, version::text AS ${q(returnedVersion)}"
     val byFn = HashMap<Long, Int>(inputs.size)
@@ -344,10 +344,12 @@ ORDER BY c.$order
           val newCc = (cursor.column(returnedCc) as? String)?.toInt()
           if (version == input.tuple.version && !(input.op == PgMutationOp.UPSERT && previous != null && cc != null)) input.tuple
           else {
-            val book = MemberValuesBook.copyOf(input.tuple.membersBook)
-            book.setNamedValue(StandardMembers.TN, TupleNumber.copy(input.tuple.tupleNumber, version = version))
-            if (newCc != null) book.setNamedValue(StandardMembers.ChangeCount.name, newCc)
-            Tuple(input.tuple.featureBytes, book)
+             val book = MemberValuesBook.copyOf(input.tuple.membersBook)
+             val tn = TupleNumber.copy(input.tuple.tupleNumber, version = version)
+             val row = input.tuple.rowData
+             if (row == null) book.setNamedValue(StandardMembers.TN, tn)
+             if (newCc != null) book.setNamedValue(StandardMembers.ChangeCount.name, newCc)
+             input.tuple.copy(membersBook = book, rowData = row?.copy(tn = tn))
           }
         } else if (old != null && output != null) {
           for (column in output.columns) {

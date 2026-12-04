@@ -6,6 +6,7 @@ import naksha.auth.action.AccessRightsAction
 import naksha.auth.attribute.ResourceAttributes
 import naksha.auth.check.CheckCompiler
 import naksha.base.ListProxy
+import naksha.base.IUserRightsMatrix
 import naksha.base.MapProxy
 import naksha.base.AnyObject
 import kotlin.js.JsExport
@@ -42,7 +43,7 @@ import kotlin.js.JsExport
  * ```
  */
 @JsExport
-class UserRightsMatrix : MapProxy<String, ServiceUserRights>(String::class, ServiceUserRights::class) {
+class UserRightsMatrix : MapProxy<String, ServiceUserRights>(String::class, ServiceUserRights::class), IUserRightsMatrix {
 
     /**
      * URM matches ARM when each service from URM matches corresponding service in ARM

@@ -10,9 +10,10 @@ kotlin {
         jvmMain {
             dependencies {
                 api(project(":here-naksha-lib-core"))
-                api(project(":here-naksha-lib-model"))
+                api(project(":here-naksha-lib-base"))
                 api(project(":here-naksha-lib-view"))
                 api(project(":here-naksha-storage-http"))
+                implementation(project(":here-naksha-lib-auth"))
                 implementation(project(":here-naksha-lib-circuit-breaker"))
 
                 implementation(libs.commons.lang3)

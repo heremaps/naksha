@@ -3,6 +3,7 @@
 package naksha.psql
 
 import naksha.base.Action
+import naksha.base.AnyObject
 import naksha.base.Id
 import naksha.base.NakshaError
 import naksha.base.NakshaException
@@ -15,6 +16,7 @@ import naksha.base.illegalArg
 import naksha.base.illegalState
 import naksha.base.catalogExists
 import naksha.base.catalogNotFound
+import naksha.jbon.JbEncoding
 import naksha.model.*
 import naksha.model.objects.NakshaCollection
 import naksha.model.objects.NakshaCatalog
@@ -96,7 +98,8 @@ open class PgWriter internal constructor(
           val previous = existingMembers[i] ?: throw illegalArg("Collection member must not be null")
           val next = incomingMembers[i] ?: throw illegalArg("Collection member must not be null")
           if (previous.name != next.name || previous.dataType.value != next.dataType.value ||
-            previous.retain.value != next.retain.value || previous.conditional != next.conditional ||
+          previous.retain.value != next.retain.value || previous.storageCompression != next.storageCompression ||
+          previous.conditional != next.conditional ||
             previous.isMandatory() != next.isMandatory() || previous.isVirtual() != next.isVirtual()) {
             throw illegalArg("Collection members are immutable after creation")
           }
@@ -323,6 +326,10 @@ open class PgWriter internal constructor(
             start = i
           }
         }
+        for (write in pgWrites) {
+          val state = write.tuple ?: continue
+          write.tuple = session.attachGlobalBook(state, conn)
+        }
         // Drop physical data only after every logical mutation has passed validation.
         for (write in collectionDrops) storage.database.collection_drop_if_exists(conn, write.dbCatalog.schema, write.id.tableName())
         for (write in catalogDrops) storage.database.catalog_drop_schema(conn, write.id.schemaName())
@@ -338,6 +345,8 @@ open class PgWriter internal constructor(
         session.invalidatePgCatalog(pgWrite.id.intValue)
       } else if (pgWrite.isCollectionModification) {
         session.invalidatePgCollection(pgWrite.dbCatalog.id.intValue, pgWrite.id.intValue)
+        val state = pgWrite.tuple
+        if (state != null && !state.isTombstone) session.stageCollectionPublication(PgCollection(pgWrite.dbCatalog.id, state))
       }
     }
 
@@ -392,6 +401,53 @@ open class PgWriter internal constructor(
    * @since 3.0
    */
   private fun prepareWrite(conn: PgConnection, pgWrites: ArrayList<PgWrite>) {
+    val parallel = PgTupleEncoder.supported && session.options.parallel && pgWrites.size > PG_TUPLE_ENCODING_SAMPLE_COUNT &&
+      pgWrites.all { write ->
+        val op = write.op
+        write.isFeatureModification && (op == WriteOp.CREATE || op == WriteOp.UPDATE || op == WriteOp.UPSERT) &&
+          write.original.feature?.let { it::class == NakshaFeature::class } == true
+      }
+    if (!parallel) {
+      prepareWritesInOrder(conn, pgWrites) { write, feature, action, atomic ->
+        write.dbCollection.encodeFeature(feature, session, action, atomic).tuple
+      }
+      return
+    }
+
+    val jobs = ArrayList<Pair<AnyObject, JbEncoding>>(512)
+    val targets = ArrayList<PgWrite>(512)
+    fun flush() {
+      if (jobs.isEmpty()) return
+      val batch = jobs.toList()
+      val writes = targets.toList()
+      jobs.clear()
+      targets.clear()
+      val tuples = PgTupleEncoder.encode(batch)
+      for (i in tuples.indices) {
+        writes[i].tuple = tuples[i]
+        writes[i].tupleNumber = tuples[i].tupleNumber
+      }
+    }
+    try {
+      prepareWritesInOrder(conn, pgWrites) { write, feature, action, atomic ->
+        jobs.add(write.dbCollection.prepareFeature(feature, session, action, atomic))
+        targets.add(write)
+        if (jobs.size == 512) flush()
+        null
+      }
+    } catch (failure: Throwable) {
+      // Earlier payload errors must precede an error during later owner-thread preparation.
+      flush()
+      throw failure
+    }
+    flush()
+  }
+
+  private fun prepareWritesInOrder(
+    conn: PgConnection,
+    pgWrites: ArrayList<PgWrite>,
+    encode: (PgWrite, NakshaFeature, Action, Boolean?) -> Tuple?,
+  ) {
     val database = storage.database
     val databaseId = database.id.text
     for (pgWrite in pgWrites) {
@@ -409,6 +465,9 @@ open class PgWriter internal constructor(
       val dbCollection: PgCollection = session.getPgCollection(catalogNumber, collectionNumber, conn)
         ?: throw collectionNotFound("The write #${pgWrite.i} refers to not existing collection '$collectionId'")
       pgWrite.dbCollection = dbCollection
+      if (dbCollection.catalogId == database.pgAdminBooks.catalogId && dbCollection.id == database.pgAdminBooks.id) {
+        throw illegalArg("Global books are immutable; use storeGlobalBook to create one")
+      }
 
       // Ensure the feature is of the correct type.
       val id = pgWrite.id
@@ -432,10 +491,14 @@ open class PgWriter internal constructor(
           catalog.databaseId = databaseId
           pgWrite.feature = catalog
         } else if (pgWrite.isCollectionModification) {
-          val collection = feature as? NakshaCollection ?: feature.proxy(NakshaCollection::class)
+          val collection = (feature as? NakshaCollection ?: feature.proxy(NakshaCollection::class))
+            .copy<NakshaCollection>(recursive = true)
           if (op == WriteOp.CREATE || op == WriteOp.UPDATE || op == WriteOp.UPSERT) {
             val existing = if (op == WriteOp.UPDATE || op == WriteOp.UPSERT) session.getPgCollection(catalogNumber, id.intValue, conn) else null
             prepareCollectionLayout(collection, existing?.naksha)
+            collection.defaultGlobalBookId?.let { bookId ->
+              if (session.getGlobalBook(Id(bookId)) == null) throw illegalArg("Unknown default global book: $bookId")
+            }
           }
           collection.databaseId = databaseId
           val partitions = collection.partitions
@@ -453,11 +516,13 @@ open class PgWriter internal constructor(
       when (op) {
         WriteOp.CREATE -> {
           val f: NakshaFeature = pgWrite.feature ?: throw illegalArg("The feature #${pgWrite.i} is null")
-          val tuple = dbCollection.encodeFeature(f, session, action = Action.CREATE).tuple
-          pgWrite.tuple = tuple
-          pgWrite.tupleNumber = tuple.tupleNumber
+          val tuple = encode(pgWrite, f, Action.CREATE, null)
+          if (tuple != null) {
+            pgWrite.tuple = tuple
+            pgWrite.tupleNumber = tuple.tupleNumber
+          }
           if (f is NakshaCatalog) {
-            val pgCatalog = PgCatalog(tuple)
+            val pgCatalog = PgCatalog(tuple ?: throw illegalState("Catalog payload must be encoded in order"))
             if (database.catalog_get_or_create_schema(conn, name = pgCatalog.schema, originalName = pgCatalog.id.text) < 0) {
               throw catalogExists("Creation of catalog '$id' failed, it exists already")
             }
@@ -466,7 +531,7 @@ open class PgWriter internal constructor(
             session.cachePgCatalog(pgCatalog) // This allows following write instructions to succeed.
             session.cachePgCollection(collections)
           } else if (f is NakshaCollection) {
-            val pgCollection = PgCollection(catalogId, tuple)
+            val pgCollection = PgCollection(catalogId, tuple ?: throw illegalState("Collection payload must be encoded in order"))
             database.collection_create_table_if_not_exists(
               conn = conn,
               schema = dbCatalog.schema,
@@ -483,9 +548,11 @@ open class PgWriter internal constructor(
         }
         WriteOp.UPDATE -> {
           val f: NakshaFeature = pgWrite.feature ?: throw illegalArg("The feature #${pgWrite.i} is null")
-          val tuple = dbCollection.encodeFeature(f, session, action = Action.UPDATE, atomic = pgWrite.requireVersion != null).tuple
-          pgWrite.tuple = tuple
-          pgWrite.tupleNumber = tuple.tupleNumber
+          val tuple = encode(pgWrite, f, Action.UPDATE, pgWrite.requireVersion != null)
+          if (tuple != null) {
+            pgWrite.tuple = tuple
+            pgWrite.tupleNumber = tuple.tupleNumber
+          }
           // No special database operations needed upfront.
         }
         WriteOp.UPSERT -> {
@@ -495,18 +562,20 @@ open class PgWriter internal constructor(
           val source = pgWrite.feature ?: throw illegalArg("The feature #${pgWrite.i} is null")
           val f = Tuple.shallowCopy(source, arrayOf(tnMember.path))
           tnMember.delete(f)
-          val tuple = dbCollection.encodeFeature(f, session, action = Action.CREATE).tuple
-          pgWrite.tuple = tuple
-          pgWrite.tupleNumber = tuple.tupleNumber
+          val tuple = encode(pgWrite, f, Action.CREATE, null)
+          if (tuple != null) {
+            pgWrite.tuple = tuple
+            pgWrite.tupleNumber = tuple.tupleNumber
+          }
           if (f is NakshaCatalog) {
-            val pgCatalog = PgCatalog(tuple)
+            val pgCatalog = PgCatalog(tuple ?: throw illegalState("Catalog payload must be encoded in order"))
             database.catalog_get_or_create_schema(conn, name = pgCatalog.schema, originalName = pgCatalog.id.text)
             val collections = prepareCatalogCollections(conn, pgCatalog)
             pgWrite.pgCatalog = pgCatalog
             session.cachePgCatalog(pgCatalog) // This allows following write instructions to succeed.
             session.cachePgCollection(collections)
           } else if (f is NakshaCollection) {
-            val pgCollection = PgCollection(catalogId, tuple)
+            val pgCollection = PgCollection(catalogId, tuple ?: throw illegalState("Collection payload must be encoded in order"))
             database.collection_create_table_if_not_exists(
               conn = conn,
               schema = dbCatalog.schema,
