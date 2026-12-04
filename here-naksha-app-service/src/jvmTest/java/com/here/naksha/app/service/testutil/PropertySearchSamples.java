@@ -28,6 +28,11 @@ public class PropertySearchSamples {
                     "properties.prop>=value_2,value_22"
             ),
             Pair.of("properties.prop=lte=1", "properties.prop=lte=1"),
+            Pair.of("properties.prop<10", "properties.prop=lt=10"),
+            Pair.of("properties.prop>10", "properties.prop=gt=10"),
+            Pair.of("properties.prop>=10", "properties.prop=gte=10"),
+            Pair.of("properties.prop<=10", "properties.prop=lte=10"),
+            Pair.of("properties.array_1@>element_1", "properties.array_1=cs=element_1"),
             Pair.of("properties.prop=.null", "properties.prop=.null"),
             Pair.of("properties.prop=null", "properties.prop=null"),
             Pair.of("properties.prop!=.null", "properties.prop!=.null"),
