@@ -20,7 +20,7 @@ class MemberRetain : JsEnum() {
 
     companion object MemberRetain_C {
         /**
-         * The member value should retain in the feature at the configured [JsonPath], if not matching the desired [MemberType]. If the value can be extracted lossless, then the path is removed from the feature bytes.
+         * Keep the original value inline at the configured [JsonPath] if it cannot be extracted losslessly as the desired [MemberType]. When a processor runs, its result takes precedence unless it cannot be coerced to the member type. Returning null or undefined removes the value.
          * @since 3.0
          * @see MemberRetain
          */
@@ -36,7 +36,7 @@ class MemberRetain : JsEnum() {
         val OFF = defIgnoreCase(MemberRetain::class, "off")
 
         /**
-         * The member value should always retain in the feature at the configured [JsonPath], even if the value can be extracted lossless. This duplicates storage size, but guarantees that the value is always persisted as is.
+         * Keep the original value inline at the configured [JsonPath], even if it can be extracted losslessly. This can duplicate storage. If a member processor runs, treat this mode as [ON] so a valid server-side result takes precedence.
          * @since 3.0
          * @see MemberRetain
          */

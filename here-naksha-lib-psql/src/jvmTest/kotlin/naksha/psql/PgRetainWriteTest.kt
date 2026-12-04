@@ -2,6 +2,7 @@ package naksha.psql
 
 import java.sql.DriverManager
 import naksha.base.Id
+import naksha.base.NakshaException
 import naksha.jbon.JbDecoder
 import naksha.jbon.JbGzipPolicy
 import naksha.model.Naksha
@@ -21,6 +22,7 @@ import naksha.model.request.WriteRequest
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
@@ -52,6 +54,9 @@ class PgRetainWriteTest {
         Member("on_value", MemberType.INT32).withRetain(MemberRetain.ON),
         Member("off_value", MemberType.INT32).withRetain(MemberRetain.OFF),
         Member("always_value", MemberType.INT32).withRetain(MemberRetain.ALWAYS),
+        Member("processed_always", MemberType.INT32).withRetain(MemberRetain.ALWAYS),
+        Member("processed_off", MemberType.INT32).withRetain(MemberRetain.OFF),
+        Member("processed_removal", MemberType.INT32).withRetain(MemberRetain.ALWAYS),
         Member("binary_plain", MemberType.BYTE_ARRAY).apply { storageCompression = false },
         Member("binary_compressible", MemberType.BYTE_ARRAY).apply { storageCompression = true },
       )
@@ -65,12 +70,14 @@ class PgRetainWriteTest {
     val states = storage.newSession(options, false).use { writer ->
       val processed = ArrayList<String>()
       val owner = Thread.currentThread()
-      writer.processors.addProcessor("always_value") { session, _, feature, _, value ->
+      writer.processors.addProcessor("processed_always") { session, _, feature, _, value ->
         assertSame(owner, Thread.currentThread(), "member processor must execute on the owning session thread")
         assertSame(writer, session)
         processed.add(assertIs<String>(feature.getRaw("id")))
-        value
+        if (value == 17) 23L else "invalid processor result"
       }
+      writer.processors.addProcessor("processed_off") { _, _, _, _, _ -> "invalid processor result" }
+      writer.processors.addProcessor("processed_removal") { _, _, _, _, _ -> null }
       val batch = WriteRequest()
       for ((i, id) in ids.withIndex()) batch.add(Write().createFeature(collection, feature(id, i % 2 == 0)))
       val created = assertIs<SuccessResponse>(writer.executeWrite(batch)).featureTupleList
@@ -110,9 +117,17 @@ class PgRetainWriteTest {
         assertEquals(expected, decoded.properties.getRaw("always_value"))
         assertEquals(expected as? Int, decoded.properties.getRaw("off_value"))
         val decoder = JbDecoder().mapBytes(tuple.featureBytes)
-        assertEquals(true, decoder.seek(arrayOf("properties", "always_value")))
+        assertTrue(decoder.seek(arrayOf("properties", "always_value")))
         assertEquals(expected, decoder.decodeSelected())
         assertEquals(expected as? Int, tuple.membersBook["always_value"])
+        assertEquals(if (i == 0) 23 else "not an integer", decoded.properties.getRaw("processed_always"))
+        assertEquals(if (i == 0) 23 else null, tuple.membersBook["processed_always"])
+        if (i == 0) {
+          assertEquals(true, decoder.seek(arrayOf("properties", "processed_always")))
+          assertFailsWith<NakshaException> { decoder.decodeSelected() } // The valid result is a member reference, not a literal.
+        }
+        assertNull(decoded.properties.getRaw("processed_off"))
+        assertNull(decoded.properties.getRaw("processed_removal"))
         if (i == 1) assertNull(tuple.membersBook["on_value"])
       }
     }
@@ -156,5 +171,8 @@ class PgRetainWriteTest {
     properties.setRaw("on_value", value)
     properties.setRaw("off_value", value)
     properties.setRaw("always_value", value)
+    properties.setRaw("processed_always", value)
+    properties.setRaw("processed_off", 17)
+    properties.setRaw("processed_removal", 17)
   }
 }

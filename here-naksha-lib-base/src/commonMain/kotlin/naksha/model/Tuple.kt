@@ -39,6 +39,7 @@ import naksha.base.NakshaError.NakshaErrorCompanion.ILLEGAL_STATE
 import naksha.base.NakshaException
 import naksha.base.Platform
 import naksha.base.Platform.PlatformCompanion.UNDEFINED
+import naksha.base.Platform.PlatformCompanion.isNil
 import naksha.base.Platform.PlatformCompanion.logger
 import naksha.base.PlatformListApi.PlatformListApiCompanion.array_get
 import naksha.base.PlatformListApi.PlatformListApiCompanion.array_set
@@ -461,24 +462,32 @@ data class Tuple @JvmOverloads constructor(
                 }
                 val originalValue = memberValue
                 val procs = processors?.get(memberName)
-                if (procs != null) {
+                val processed = !procs.isNullOrEmpty()
+                if (!procs.isNullOrEmpty()) {
                     val processorMember = member ?: memberList[entry!!.memberIndex] ?: throw illegalState("Member must not be null")
                     for (proc in procs) {
                         memberValue = proc.processMember(session, memberList, f, processorMember, memberValue)
                     }
                 }
-                memberValue = coerce(memberValue, entry?.type ?: member!!.dataType, id, memberName)
+                val processorRemovedValue = processed && isNil(memberValue)
+                memberValue = if (processorRemovedValue) null else coerce(memberValue, entry?.type ?: member!!.dataType, id, memberName)
                 val writePath = if (entry == null) member!!.path else memberPath
                 // Write the (possibly processor-derived) value back so the encoder emits a reference
                 // into the members-book for it; server-stamped members (app_id, author, ...) are absent
                 // from the client feature otherwise and would be missing from the encoded blob.
-                // The change counter and update timestamp are server-managed, never retained as client literals.
+                // The change counter is derived from stored state on update, never retained as a client literal.
                 val fixedMember = memberName == TN || memberName == NEXT_VERSION || memberName == ORIGIN ||
-                    memberName == GLOBAL_BOOK_FN || memberName == StandardMembers.Id.name || memberName == CHANGE_COUNT ||
-                    memberName == XyzMembers.XyzUpdatedAt.name
-                val retain = if (honorRetain && !fixedMember) retainOverride ?: entry?.retain ?: member!!.retain else null
-                val keepInline = retain == MemberRetain.ALWAYS ||
-                    retain == MemberRetain.ON && originalValue != null && !sameRetainedValue(originalValue, memberValue)
+                    memberName == GLOBAL_BOOK_FN || memberName == StandardMembers.Id.name || memberName == CHANGE_COUNT
+                val configuredRetain = if (honorRetain && !fixedMember) retainOverride ?: entry?.retain ?: member!!.retain else null
+                // A processor owns the result: ALWAYS becomes ON, and ON retains the original only if
+                // the processor result cannot be coerced. Null/undefined is an intentional removal, not a mismatch.
+                val retain = if (processed && configuredRetain == MemberRetain.ALWAYS) MemberRetain.ON else configuredRetain
+                val keepInline = when (retain) {
+                    MemberRetain.ALWAYS -> true
+                    MemberRetain.ON -> originalValue != null && originalValue !== UNDEFINED &&
+                        if (processed) !processorRemovedValue && memberValue == null else !sameRetainedValue(originalValue, memberValue)
+                    else -> false
+                }
                 if (memberName != TN && memberName != NEXT_VERSION && memberName != ORIGIN && memberName != GLOBAL_BOOK_FN && !keepInline) {
                     f.setPath(memberValue ?: UNDEFINED, writePath)
                 }
