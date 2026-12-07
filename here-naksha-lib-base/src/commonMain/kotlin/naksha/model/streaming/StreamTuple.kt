@@ -1,5 +1,6 @@
 package naksha.model.streaming
 
+import naksha.base.Action
 import naksha.base.Id
 import naksha.base.PlatformMap
 import naksha.base.TupleNumber
@@ -63,4 +64,12 @@ open class StreamTuple @JvmOverloads constructor(
      */
     @get:JvmName("featureType")
     val featureType: String? = null,
+    /**
+     * What happened to the feature in this state, if the source storage knows it; `null` otherwise, which targets treat like a create or update.
+     *
+     * A [DELETE][Action.DELETE] state must be written as a delete, every other state as the latest state of the feature.
+     * @since 3.0
+     */
+    @get:JvmName("action")
+    val action: Action? = tupleNumber?.action,
 )

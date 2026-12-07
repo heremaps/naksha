@@ -1,9 +1,11 @@
 package naksha.model
 
+import naksha.base.Id
 import naksha.model.streaming.Stream
 import naksha.model.streaming.StreamChunk
 import naksha.model.streaming.StreamRequest
 import kotlin.js.JsExport
+import kotlin.js.JsName
 import kotlin.jvm.JvmName
 
 /**
@@ -47,4 +49,16 @@ interface IStreamSession: ISession {
      * @see StreamChunk.failed
      */
     fun write(chunk: StreamChunk)
+
+    /**
+     * Asks the storage to store the features of the given chunk into the given collection, otherwise the same as [write].
+     *
+     * Storages that write into a fixed place, like the default implementation, ignore the target and call [write].
+     * @param chunk the chunk to persist.
+     * @param catalogId the identifier of the catalog to write into.
+     * @param collectionId the identifier of the collection to write into.
+     * @since 3.0
+     */
+    @JsName("writeTo")
+    fun write(chunk: StreamChunk, catalogId: Id, collectionId: Id) = write(chunk)
 }
