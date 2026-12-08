@@ -49,3 +49,4 @@ When updating the architecture guide:
 - Do not change application code as part of a documentation-only task unless requested.
 - Do not modify v1 branches.
 - Do not invent module ownership, API behavior, or build requirements. Flag uncertainty for confirmation.
+- Do not add additional and unnecessary md files.
