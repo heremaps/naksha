@@ -100,4 +100,8 @@ The [public workflow](.github/workflows/main-ci-only.yml) runs for PRs targeting
 
 See the [contribution guidelines](CONTRIBUTING.md) and [dependency catalog](gradle/libs.versions.toml). The logo uses public-domain land outlines from [Natural Earth](https://www.naturalearthdata.com/).
 
+### HERE internal development
+
+For HERE internal development, use `AGENT.md` from the HERE internal repository in your local checkout.
+
 Copyright (C) 2017-2022 HERE Europe B.V. Naksha is licensed under the [Apache License, Version 2.0](LICENSE).
