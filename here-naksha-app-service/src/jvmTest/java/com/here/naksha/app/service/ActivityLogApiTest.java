@@ -8,7 +8,13 @@ import static com.here.naksha.app.common.FeatureMetadata.ExtractionUtil.featureM
 import static com.here.naksha.app.common.FeatureMetadata.ExtractionUtil.featuresMetadataById;
 import static com.here.naksha.app.common.TestUtil.urlEncoded;
 import static com.here.naksha.app.common.assertions.ResponseAssertions.assertThat;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.here.naksha.app.common.ApiTest;
 import com.here.naksha.app.common.CommonApiTestSetup;
 import com.here.naksha.app.common.FeatureMetadata;
@@ -554,6 +560,56 @@ class ActivityLogApiTest extends ApiTest {
             "\"${createdAt}\"", secondUpdatedFeature.createdAt(),
             "\"${updatedAt}\"", secondUpdatedFeature.updatedAt()
         )));
+  }
+
+  @Test
+  void repeatedTagPatchesKeepWarmHistoryAndReversePatchesCorrect() throws Exception {
+    String id = "warm-history-" + UUID.randomUUID();
+    String streamId = UUID.randomUUID().toString();
+    String sourcePath = "hub/spaces/" + REGULAR_SPACE_ID + "/features/" + id;
+    String historyPath = "hub/spaces/" + ACTIVITY_SPACE_ID + "/features/";
+    HttpResponse<String> created = nakshaClient.post("hub/spaces/" + REGULAR_SPACE_ID + "/features", """
+        {"type":"FeatureCollection","features":[{"type":"Feature","id":"%s",
+        "geometry":{"type":"Point","coordinates":[8,50]},
+        "properties":{"@ns:com:here:xyz":{"tags":["initial"]}}}]}
+        """.formatted(id), streamId);
+    assertThat(created).hasStatus(200);
+    String previousUuid = featureMetadataFromCollectionResp(created.body()).uuid();
+    assertThat(nakshaClient.get(historyPath + previousUuid, streamId)).hasStatus(200);
+
+    ObjectMapper mapper = new ObjectMapper();
+    for (int revision = 1; revision <= 2; revision++) {
+      HttpResponse<String> patched = nakshaClient.patch(sourcePath + "?addTags=revision" + revision,
+          "{\"type\":\"Feature\",\"id\":\"" + id + "\",\"properties\":{}}", streamId);
+      assertThat(patched).hasStatus(200);
+      String uuid = featureMetadataFromFeatureResp(patched.body()).uuid();
+      HttpResponse<String> history = nakshaClient.get(historyPath + uuid, streamId);
+      assertThat(history).hasStatus(200);
+      JsonNode properties = mapper.readTree(history.body()).path("properties");
+      JsonNode tags = properties.path("@ns:com:here:xyz").path("tags");
+      assertEquals(revision + 1, tags.size());
+      assertTrue(tags.toString().contains("revision" + revision));
+      JsonNode log = properties.path("@ns:com:here:xyz:log");
+      assertEquals(previousUuid, log.path("original").path("puuid").asText());
+      JsonNode ops = log.path("diff").path("ops");
+      assertFalse(ops.isMissingNode(), "A tag update must retain its reverse patch");
+      assertTrue(ops.toString().contains("/tags/"), "The reverse patch must include the tag change");
+      HttpResponse<String> previousHistory = nakshaClient.get(historyPath + previousUuid, streamId);
+      assertThat(previousHistory).hasStatus(200);
+      JsonNode previousTags = mapper.readTree(previousHistory.body()).path("properties")
+          .path("@ns:com:here:xyz").path("tags");
+      assertEquals(revision, previousTags.size());
+      assertFalse(previousTags.toString().contains("revision" + revision));
+      assertEquals(1, ops.size());
+      JsonNode op = ops.get(0);
+      assertEquals("remove", op.path("op").asText());
+      String path = op.path("path").asText();
+      int tagIndex = Integer.parseInt(path.substring(path.lastIndexOf('/') + 1));
+      ArrayNode reconstructedTags = ((ArrayNode) tags).deepCopy();
+      reconstructedTags.remove(tagIndex);
+      assertEquals(previousTags, reconstructedTags);
+      previousUuid = uuid;
+    }
   }
 
   private String formattedJson(String json, Map<String, Object> propsToOverride) {
