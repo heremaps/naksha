@@ -19,6 +19,7 @@
 package com.here.naksha.lib.core.models.features;
 
 import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonTypeName;
 import com.here.naksha.lib.core.NakshaVersion;
@@ -49,6 +50,10 @@ public class Extension extends XyzFeature {
 
   @JsonProperty(ENV)
   String env;
+
+  /** Literal extensionId a handler was configured with, e.g. {@code -:<name>:latest}; differs from {@link #getCacheKey()} for aliases. */
+  @JsonIgnore
+  String requestedExtensionId;
 
   /**
    * Create an extension.
@@ -89,5 +94,23 @@ public class Extension extends XyzFeature {
 
   public String getEnv() {
     return env;
+  }
+
+  public void setRequestedExtensionId(String requestedExtensionId) {
+    this.requestedExtensionId = requestedExtensionId;
+  }
+
+  /** Falls back to {@link #getCacheKey()} if never explicitly set. */
+  public String getRequestedExtensionId() {
+    return requestedExtensionId != null ? requestedExtensionId : getCacheKey();
+  }
+
+  private boolean isGlobal() {
+    return "-".equals(env);
+  }
+
+  /** Classloader cache key: {@code <env>:<name>} per-env, {@code <env>:<name>:<version>} for global. */
+  public String getCacheKey() {
+    return isGlobal() ? env + ":" + getId() + ":" + version : env + ":" + getId();
   }
 }

@@ -30,12 +30,14 @@ import com.here.naksha.lib.extmanager.helpers.FileHelper;
 import com.here.naksha.lib.extmanager.models.KVPair;
 import java.io.File;
 import java.io.IOException;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import org.jetbrains.annotations.NotNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,6 +49,9 @@ import software.amazon.awssdk.core.exception.SdkClientException;
 public class ExtensionCache {
   private static final @NotNull Logger logger = LoggerFactory.getLogger(ExtensionCache.class);
   private static final ConcurrentHashMap<String, ValueTuple> loaderCache = new ConcurrentHashMap<>();
+  // Maps a requested extensionId alias (e.g. "-:<name>:latest") to its resolved loaderCache key.
+  // Swapped wholesale, not mutated in place, so concurrent reads never see a partial rebuild.
+  private static volatile Map<String, String> aliasToCacheKey = Map.of();
   private static final Map<String, FileClient> jarClientMap = new HashMap<>();
   private final @NotNull INaksha naksha;
   private static final String WHITE_LIST_CLASSES = "whitelistClasses";
@@ -65,7 +70,13 @@ public class ExtensionCache {
    * Also it removes existing mapping from cache which is not available in config store anymore
    */
   protected void buildExtensionCache(ExtensionConfig extensionConfig) {
-    List<Future<KVPair<Extension, File>>> futures = extensionConfig.getExtensions().stream()
+    // Dedupe by cache key first: two requested ids can resolve to the same key, and downloading/
+    // publishing both would race to close() each other's IExtensionInit.
+    Collection<Extension> distinctByCacheKey = extensionConfig.getExtensions().stream()
+        .collect(Collectors.toMap(Extension::getCacheKey, extension -> extension, (first, second) -> first))
+        .values();
+
+    List<Future<KVPair<Extension, File>>> futures = distinctByCacheKey.stream()
         .filter(extension -> !this.isLoaderMappingExist(extension))
         .map(extension -> {
           SimpleTask<KVPair<Extension, File>> task = new SimpleTask<>();
@@ -85,7 +96,7 @@ public class ExtensionCache {
 
     // Removing existing extension which has been removed from the configuration.
     List<String> extIds = extensionConfig.getExtensions().stream()
-        .map(extension -> extension.getEnv() + ":" + extension.getId())
+        .map(Extension::getCacheKey)
         .toList();
 
     for (String key : loaderCache.keySet()) {
@@ -93,13 +104,25 @@ public class ExtensionCache {
         removeExtensionFromCache(key);
       }
     }
+
+    // Rebuild the alias map into a fresh instance, then swap it in one assignment.
+    Map<String, String> newAliasToCacheKey = new HashMap<>();
+    for (Extension extension : extensionConfig.getExtensions()) {
+      final String requestedId = extension.getRequestedExtensionId();
+      final String cacheKey = extension.getCacheKey();
+      if (!requestedId.equals(cacheKey)) {
+        newAliasToCacheKey.put(requestedId, cacheKey);
+      }
+    }
+    aliasToCacheKey = Map.copyOf(newAliasToCacheKey);
+
     logger.info("Extension cache size " + loaderCache.size());
   }
 
   private void publishIntoCache(KVPair<Extension, File> result, ExtensionConfig extensionConfig) {
     if (result != null && result.getValue() != null) {
       final Extension extension = result.getKey();
-      final String extensionIdWthEnv = extension.getEnv() + ":" + extension.getId();
+      final String extensionIdWthEnv = extension.getCacheKey();
       final File jarFile = result.getValue();
       IExtensionInit initObj = null;
       ClassLoader loader;
@@ -180,7 +203,7 @@ public class ExtensionCache {
   }
 
   private boolean isLoaderMappingExist(Extension extension) {
-    final String extensionIdWthEnv = extension.getEnv() + ":" + extension.getId();
+    final String extensionIdWthEnv = extension.getCacheKey();
     ValueTuple existingMapping = loaderCache.get(extensionIdWthEnv);
     if (existingMapping == null) return false;
 
@@ -219,7 +242,8 @@ public class ExtensionCache {
   }
 
   protected ClassLoader getClassLoaderById(@NotNull String extensionId) {
-    ValueTuple mappedLoader = loaderCache.get(extensionId);
+    final String cacheKey = aliasToCacheKey.getOrDefault(extensionId, extensionId);
+    ValueTuple mappedLoader = loaderCache.get(cacheKey);
     return mappedLoader == null ? null : mappedLoader.getClassLoader();
   }
 
@@ -237,6 +261,7 @@ public class ExtensionCache {
 
   public void clear() {
     loaderCache.clear();
+    aliasToCacheKey = Map.of();
   }
 
   public enum JarClientType {
