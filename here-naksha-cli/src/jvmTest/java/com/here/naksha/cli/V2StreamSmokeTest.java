@@ -6,6 +6,7 @@ import naksha.base.Platform;
 import naksha.model.IStorage;
 import naksha.model.Naksha;
 import naksha.model.NakshaContext;
+import naksha.model.objects.NakshaFeature;
 import naksha.model.objects.NakshaStorage;
 import naksha.psql.PgConfig;
 import naksha.psql.PgInstanceConfig;
@@ -28,6 +29,7 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -189,6 +191,29 @@ class V2StreamSmokeTest {
 
         insertNew(10, 6);
         assertCopied(10, "sync", "smoke", "--continue");
+    }
+
+    @ParameterizedTest(name = "transactions={0}")
+    @CsvSource({"true", "false"})
+    void syncIntoV3(boolean keepTransactions) throws SQLException {
+        V3TestTarget v3 = new V3TestTarget();
+        assertOk(run(String.join("\n", master.getHost(), master.getDb(), String.valueOf(master.getPort()),
+                master.getUser(), master.getPassword()) + "\n", "config", "create", "--name", "src", "--provider", "naksha-v2"));
+        assertOk(run(v3.configAnswers(), "config", "create", "--name", "v3", "--provider", "v3"));
+        assertOk(run(String.join("\n", "src", schema, COLLECTION, "v3", v3.catalog, "", "", "", "", keepTransactions ? "" : "n", "7") + "\n",
+                "stream", "create", "--name", "migrate"));
+
+        assertCopied(ALL, "sync", "migrate");
+
+        Map<String, NakshaFeature> live = v3.read(COLLECTION);
+        assertEquals(HEAD, live.size());
+        for (int f = 0; f < CREATED; f++) {
+            assertEquals(f < UPDATED ? "UPDATE" : "CREATE", live.get("f" + f).getProperties().get("name"), "f" + f);
+        }
+
+        insertNew(10, 6);
+        assertCopied(10, "sync", "migrate", "--continue");
+        assertEquals(HEAD + 10, v3.read(COLLECTION).size());
     }
 
     @ParameterizedTest(name = "history={0}, deleted={1}, transactions={2}")

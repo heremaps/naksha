@@ -1,5 +1,7 @@
 package com.here.naksha.cli.stream;
 
+import java.util.Arrays;
+import naksha.base.Id;
 import naksha.base.NakshaException;
 import naksha.base.Platform;
 import naksha.model.IStorageConfigBuilder;
@@ -57,9 +59,9 @@ class RandomAndNullProvidersTest {
 
     @Test
     void serviceLoaderFindsBuiltInProviders() {
-        assertEquals(Set.of("naksha-v2","null", "random", "v3"), providers.all().stream().map(IStorageProvider::getName).collect(Collectors.toSet()));
+        assertEquals(Set.of("naksha-v1", "naksha-v2", "null", "random", "v3"), providers.all().stream().map(IStorageProvider::getName).collect(Collectors.toSet()));
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> providers.get("v9"));
-        assertTrue(e.getMessage().contains("naksha-v2, null, random, v3"), e.getMessage());
+        assertTrue(e.getMessage().contains("naksha-v1, naksha-v2, null, random, v3"), e.getMessage());
     }
 
     @Test
@@ -89,7 +91,7 @@ class RandomAndNullProvidersTest {
     void randomDeliversEveryStateOfEveryFeatureInOrder() {
         RecordingTargetSession target = new RecordingTargetSession(providers.get("null").getStorage("{}"), options);
 
-        var result = service().sync(session("random", config(40, 3)).read(request(7, false)), List.<IStreamSession>of(target));
+        var result = service().sync(session("random", config(40, 3)).read(request(7, false)), targets(target));
 
         assertInstanceOf(SyncService.Done.class, result);
         assertEquals(120, target.written.size());
@@ -105,7 +107,7 @@ class RandomAndNullProvidersTest {
     void headOnlyDeliversOneStatePerFeature() {
         RecordingTargetSession target = new RecordingTargetSession(providers.get("null").getStorage("{}"), options);
 
-        service().sync(session("random", config(40, 3)).read(request(7, true)), List.<IStreamSession>of(target));
+        service().sync(session("random", config(40, 3)).read(request(7, true)), targets(target));
 
         assertEquals(40, target.written.size());
         assertTrue(target.written.stream().allMatch(t -> state(t) == 0));
@@ -113,7 +115,7 @@ class RandomAndNullProvidersTest {
 
     @Test
     void randomIntoNullAcknowledgesEverything() {
-        var result = service().sync(session("random", config(500, 3)).read(request(64, false)), List.of(session("null", "{}")));
+        var result = service().sync(session("random", config(500, 3)).read(request(64, false)), targets(session("null", "{}")));
 
         assertEquals(1500, assertInstanceOf(SyncService.Done.class, result).tuples());
     }
@@ -125,14 +127,18 @@ class RandomAndNullProvidersTest {
         AtomicBoolean failedOnce = new AtomicBoolean();
         target.failWhen = c -> List.of(c.tuples()).stream().anyMatch(t -> state(t) == 1) && failedOnce.compareAndSet(false, true);
 
-        var first = service().sync(session("random", cfg).read(request(9, false)), List.<IStreamSession>of(target));
+        var first = service().sync(session("random", cfg).read(request(9, false)), targets(target));
         var aborted = assertInstanceOf(SyncService.Aborted.class, first);
         assertNotNull(aborted.recoveryRequest());
 
         StreamRequest resumed = StreamRequestJson.fromJson(StreamRequestJson.toJson(aborted.recoveryRequest()));
-        var second = service().sync(session("random", cfg).read(resumed), List.<IStreamSession>of(target));
+        var second = service().sync(session("random", cfg).read(resumed), targets(target));
 
         assertInstanceOf(SyncService.Done.class, second);
         assertEquals(180, pairs(target.written).size(), "every state of every feature must be written");
+    }
+
+    private static List<SyncService.Target> targets(IStreamSession... sessions) {
+        return Arrays.stream(sessions).map(s -> new SyncService.Target(s, new Id("catalog"), new Id("collection"))).toList();
     }
 }

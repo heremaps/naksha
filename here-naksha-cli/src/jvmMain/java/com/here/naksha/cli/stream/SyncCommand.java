@@ -3,6 +3,7 @@ package com.here.naksha.cli.stream;
 import com.here.naksha.cli.VersionInfo;
 import com.here.naksha.cli.stream.StreamDefinition.Endpoint;
 import com.here.naksha.cli.stream.StreamDefinition.State;
+import naksha.base.Id;
 import naksha.model.IStorageProvider;
 import naksha.model.IStreamSession;
 import naksha.model.NakshaContext;
@@ -65,11 +66,11 @@ public final class SyncCommand implements Callable<Integer> {
         try {
             IStreamSession source = open(definition.source(), options, sessions);
             if (!source.getMayRead()) throw param("Storage '" + definition.source().storage() + "' can't be used as source");
-            List<IStreamSession> targets = new ArrayList<>();
+            List<SyncService.Target> targets = new ArrayList<>();
             for (Endpoint t : definition.targets()) {
                 IStreamSession target = open(t, options, sessions);
                 if (!target.getMayWrite()) throw param("Storage '" + t.storage() + "' can't be used as target");
-                targets.add(target);
+                targets.add(new SyncService.Target(target, new Id(t.catalog()), new Id(t.collection())));
             }
 
             Stream stream = source.read(request);
