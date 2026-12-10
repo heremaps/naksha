@@ -9,14 +9,25 @@ import naksha.base.NakshaError.NakshaErrorCompanion.COLLECTION_NOT_FOUND
 import naksha.base.NakshaError.NakshaErrorCompanion.EXCEPTION
 import naksha.base.NakshaError.NakshaErrorCompanion.TIMEOUT
 import naksha.base.NakshaException
+import naksha.base.Platform
 import naksha.base.PlatformMap
 import naksha.base.Version
-import naksha.base.unsupportedOp
+import naksha.model.IMemberProcessor
 import naksha.model.IStorage
 import naksha.model.IStreamSession
+import naksha.model.MemberProcessorMap
+import naksha.model.NakshaContext
 import naksha.model.SessionOptions
 import naksha.model.Tuple
+import naksha.model.objects.NakshaCatalog
+import naksha.model.objects.NakshaCollection
+import naksha.model.objects.NakshaFeature
 import naksha.model.objects.NakshaTx
+import naksha.model.objects.XyzMembers
+import naksha.model.objects.XyzProcessors
+import naksha.model.request.ErrorResponse
+import naksha.model.request.Write
+import naksha.model.request.WriteRequest
 import naksha.model.streaming.Stream
 import naksha.model.streaming.StreamChunk
 import naksha.model.streaming.StreamException
@@ -25,6 +36,7 @@ import naksha.model.streaming.StreamTransaction
 import naksha.model.streaming.StreamTuple
 import naksha.psql.PgColumn.PgColumn_C.FnColumn
 import naksha.psql.PgColumn.PgColumn_C.VersionColumn
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -42,7 +54,9 @@ class PsqlStreamSession(
     private var closed = false
 
     override val mayRead: Boolean get() = true
-    override val mayWrite: Boolean get() = false
+    override val mayWrite: Boolean get() = true
+
+    private val collections = ConcurrentHashMap<Pair<Id, Id>, NakshaCollection>()
 
     override fun read(request: StreamRequest): Stream {
         if (closed) throw NakshaException(CLOSED, "Stream session closed")
@@ -66,7 +80,78 @@ class PsqlStreamSession(
         }
     }
 
-    override fun write(chunk: StreamChunk): Unit = throw unsupportedOp("write")
+    override fun write(chunk: StreamChunk) = write(chunk, chunk.stream.request.catalogId, chunk.stream.request.collectionId)
+
+    override fun write(chunk: StreamChunk, catalogId: Id, collectionId: Id) {
+        if (closed) throw NakshaException(CLOSED, "Stream session closed")
+        if (chunk.tuples.isEmpty()) {
+            chunk.acknowledge()
+            return
+        }
+        val error = try {
+            val collection = collections.getOrPut(catalogId to collectionId) { ensureCollection(catalogId, collectionId) }
+            val request = WriteRequest()
+            for (t in chunk.tuples) {
+                request.add(
+                    if (t.action == Action.DELETE) Write().deleteFeatureById(collection, t.id.text)
+                    else Write().upsertFeature(collection, t.feature.proxy(NakshaFeature::class), false)
+                )
+            }
+            pgStorage.newWriteSession(options).use { session ->
+                keepSourceMetadata(session.processors)
+                val response = session.execute(request)
+                if (response is ErrorResponse) {
+                    session.rollback()
+                    response.error
+                } else {
+                    session.commit()
+                    null
+                }
+            }
+        } catch (e: NakshaException) {
+            e.error
+        } catch (e: Throwable) {
+            NakshaError(EXCEPTION, e.message ?: e.toString(), e)
+        }
+        if (error == null) chunk.acknowledge() else chunk.fail(error)
+    }
+
+    private fun keepSourceMetadata(processors: MemberProcessorMap) {
+        processors.backup(clear = true)
+        processors
+            .addProcessor(XyzMembers.XyzCreatedAt, XyzProcessors.xyzCreatedAt)
+            .addProcessor(XyzMembers.XyzUpdatedAt, keepOrNow)
+            .addProcessor(XyzMembers.XyzAppId, keepAppId)
+            .addProcessor(XyzMembers.XyzAuthor, keepAuthor)
+            .addProcessor(XyzMembers.XyzAuthorTimestamp, keepOrNow)
+            .addProcessor(XyzMembers.XyzHereTile, XyzProcessors.xyzHereTile)
+            .addProcessor(XyzMembers.XyzHash, XyzProcessors.xyzHash)
+            .addProcessor(XyzMembers.XyzChangeCount, keepChangeCount)
+    }
+
+    private fun ensureCollection(catalogId: Id, collectionId: Id): NakshaCollection {
+        val collection = NakshaCollection(collectionId.text, catalogId.text)
+        val catalogExists = pgStorage.newConnection(options, true).use { conn ->
+            val database = pgStorage.database
+            val catalog = database.getPgCatalog(catalogId.intValue, conn)?.takeIf { it.id == catalogId && !it.tuple.isTombstone }
+            if (catalog != null) {
+                val existing = database.getPgCollection(catalogId.intValue, collectionId.intValue, conn)
+                if (existing != null && existing.id == collectionId && !existing.tuple.isTombstone) return collection
+            }
+            catalog != null
+        }
+        if (!catalogExists) create(Write().createMap(NakshaCatalog().withId(catalogId.text)))
+        create(Write().createCollection(collection))
+        return collection
+    }
+
+    private fun create(write: Write) {
+        pgStorage.newWriteSession(options).use { session ->
+            val response = session.execute(WriteRequest().add(write))
+            if (response is ErrorResponse) throw NakshaException(response.error)
+            session.commit()
+        }
+    }
 
     override fun isClosed(): Boolean = closed
 
@@ -119,6 +204,7 @@ class PsqlStreamSession(
         private fun read() {
             try {
                 while (buffer.isEmpty() && !done) if (!fetch()) done = true
+                conn.commit()
             } catch (e: NakshaException) {
                 lock.withLock { fail(e.error) }
             } catch (e: Throwable) {
@@ -383,6 +469,15 @@ WHERE nv = ${Version.HEAD.number} AND $version >= $1 AND $version <= $2 ORDER BY
         private const val CURSOR = "psqlCursor"
         private const val TX_PAGE = 500
         private val INT8 = PgType.INT64.text
+
+        private val keepOrNow = IMemberProcessor { _, _, _, _, value -> (value as? Number)?.toLong() ?: Platform.currentMillis() }
+        private val keepChangeCount = IMemberProcessor { _, _, feature, member, value -> member.readLong(feature)?.toInt() ?: value }
+        private val keepAuthor = IMemberProcessor { session, _, _, _, value ->
+            value as? String ?: session?.options?.author ?: NakshaContext.currentContext().author
+        }
+        private val keepAppId = IMemberProcessor { session, _, _, _, value ->
+            value as? String ?: session?.options?.appId ?: NakshaContext.currentContext().appId
+        }
 
         private fun copyWith(request: StreamRequest, key: String, value: Long): StreamRequest {
             val r = StreamRequest()

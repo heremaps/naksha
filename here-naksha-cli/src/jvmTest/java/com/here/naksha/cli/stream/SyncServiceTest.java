@@ -1,5 +1,6 @@
 package com.here.naksha.cli.stream;
 
+import java.util.Arrays;
 import naksha.base.AnyObject;
 import naksha.base.Id;
 import naksha.base.NakshaError;
@@ -74,7 +75,7 @@ class SyncServiceTest {
         var a = new RecordingTargetSession(storage, options);
         var b = new RecordingTargetSession(storage, options);
 
-        var result = service(1000).sync(source.read(request(7)), List.<IStreamSession>of(a, b));
+        var result = service(1000).sync(source.read(request(7)), targets(a, b));
 
         var done = assertInstanceOf(SyncService.Done.class, result);
         assertEquals(tuples.size(), done.tuples());
@@ -108,7 +109,7 @@ class SyncServiceTest {
         var source = new ListStreamSession(storage, options, history());
         var target = new RecordingTargetSession(storage, options);
 
-        assertInstanceOf(SyncService.Done.class, service(0).sync(source.read(request(5)), List.<IStreamSession>of(target)));
+        assertInstanceOf(SyncService.Done.class, service(0).sync(source.read(request(5)), targets(target)));
 
         assertTrue(saved.size() > 2, "saved " + saved.size() + " times");
         for (int i = 1; i < saved.size(); i++) assertTrue(cursor(saved.get(i - 1)) <= cursor(saved.get(i)));
@@ -123,7 +124,7 @@ class SyncServiceTest {
         long poison = tuples.get(tuples.size() / 2).version();
         target.failWhen = c -> List.of(c.tuples()).stream().anyMatch(t -> t.version() == poison) && failedOnce.compareAndSet(false, true);
 
-        var first = service(1000).sync(source.read(request(5)), List.<IStreamSession>of(target));
+        var first = service(1000).sync(source.read(request(5)), targets(target));
 
         var aborted = assertInstanceOf(SyncService.Aborted.class, first);
         assertEquals(NakshaError.EXCEPTION, aborted.error().getCode());
@@ -131,7 +132,7 @@ class SyncServiceTest {
         assertSame(aborted.recoveryRequest(), saved.getLast());
 
         StreamRequest resumed = StreamRequestJson.fromJson(StreamRequestJson.toJson(aborted.recoveryRequest()));
-        var second = service(1000).sync(source.read(resumed), List.<IStreamSession>of(target));
+        var second = service(1000).sync(source.read(resumed), targets(target));
 
         assertInstanceOf(SyncService.Done.class, second);
         Set<Long> versions = new HashSet<>();
@@ -149,10 +150,14 @@ class SyncServiceTest {
         // Like the Ctrl-C hook: close the stream for recovery while the sync is running.
         var result = new SyncService(1000, saved::add, s -> {
             if (closed.compareAndSet(false, true)) s.closeForRecovery();
-        }).sync(source.read(request(5)), List.<IStreamSession>of(target));
+        }).sync(source.read(request(5)), targets(target));
 
         var aborted = assertInstanceOf(SyncService.Aborted.class, result);
         assertEquals(NakshaError.CLOSED, aborted.error().getCode());
         assertTrue(target.written.size() < tuples.size());
+    }
+
+    private static List<SyncService.Target> targets(IStreamSession... sessions) {
+        return Arrays.stream(sessions).map(s -> new SyncService.Target(s, new Id("catalog"), new Id("collection"))).toList();
     }
 }

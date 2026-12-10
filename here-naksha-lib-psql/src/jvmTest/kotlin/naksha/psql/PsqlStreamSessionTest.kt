@@ -131,4 +131,20 @@ class PsqlStreamSessionTest : PgTestBase(collection = null) {
         assertEquals("reader", config.master.user)
         assertEquals("secret", config.master.password)
     }
+
+    @Test
+    fun keepsReadingWhenTheTargetIsSlowerThanTheIdleTransactionTimeout() {
+        prepare("streamSlowTarget")
+        val options = newSessionOptions().copy(idleTxTimeout = 1000)
+        for (request in listOf(request().build(), request().withIgnoreTransactions(true).build())) {
+            storage.newStreamSession(options).use { session ->
+                session.read(request).use { stream ->
+                    val first = readAll(stream, limit = 1)
+                    Thread.sleep(2500)
+                    val rest = readAll(stream)
+                    assertEquals(created + updated + 1, (first + rest).sumOf { it.tuples.size })
+                }
+            }
+        }
+    }
 }
