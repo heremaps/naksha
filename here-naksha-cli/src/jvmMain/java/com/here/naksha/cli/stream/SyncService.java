@@ -1,5 +1,6 @@
 package com.here.naksha.cli.stream;
 
+import naksha.base.Id;
 import naksha.base.NakshaError;
 import naksha.base.NakshaException;
 import naksha.model.IStreamSession;
@@ -16,6 +17,8 @@ import java.util.function.Consumer;
 /** The read loop of {@link Stream}: writes every chunk into all targets, which acknowledge it, and saves the recovery request when it moved. */
 public final class SyncService {
     public sealed interface Result permits Done, Aborted {}
+
+    public record Target(@NotNull IStreamSession session, @NotNull Id catalogId, @NotNull Id collectionId) {}
 
     public record Done(long tuples, @NotNull StreamRequest recoveryRequest) implements Result {}
 
@@ -37,7 +40,7 @@ public final class SyncService {
         this.progress = progress;
     }
 
-    public @NotNull Result sync(@NotNull Stream stream, @NotNull List<IStreamSession> targets) {
+    public @NotNull Result sync(@NotNull Stream stream, @NotNull List<Target> targets) {
         if (targets.isEmpty()) throw new IllegalArgumentException("At least one target is required");
         try (stream) {
             StreamRequest saved = stream.getRecoveryRequest();
@@ -45,8 +48,8 @@ public final class SyncService {
             while (stream.hasNext()) {
                 StreamChunk chunk = stream.next();
                 chunk.setTargets(targets.size());
-                for (IStreamSession target : targets) {
-                    target.write(chunk);
+                for (Target target : targets) {
+                    target.session().write(chunk, target.catalogId(), target.collectionId());
                 }
                 StreamRequest latest = stream.getRecoveryRequest();
                 long now = System.currentTimeMillis();
