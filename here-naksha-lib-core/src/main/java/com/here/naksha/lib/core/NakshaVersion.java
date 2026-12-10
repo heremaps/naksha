@@ -89,13 +89,13 @@ public class NakshaVersion implements Comparable<NakshaVersion> {
   public static final String v2_2_29 = "2.2.29";
   public static final String v2_2_30 = "2.2.30";
   public static final String v2_2_31 = "2.2.31";
-
+  public static final String v2_2_32 = "2.2.32";
 
   /**
    * The latest version of the naksha-extension stored in the resources.
    */
   @AvailableSince(v2_0_5)
-  public static final NakshaVersion latest = of(v2_2_31);
+  public static final NakshaVersion latest = of(v2_2_32);
 
   private final int major;
   private final int minor;

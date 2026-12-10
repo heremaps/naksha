@@ -1,3 +1,6 @@
+## Naksha_2.2.32
+Added support for resolving a global, version-pinned extensionId (`-:<name>:<version|latest>`).
+
 ## Naksha_2.2.31
 Added `UnprocessableEntity` error-code mapping to HTTP 422.
 

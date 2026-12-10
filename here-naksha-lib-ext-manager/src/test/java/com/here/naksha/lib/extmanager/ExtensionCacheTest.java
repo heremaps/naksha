@@ -84,6 +84,71 @@ public class ExtensionCacheTest extends BaseSetup {
   }
 
   @Test
+  public void testGetClassLoaderById_globalLatestAlias() throws IOException {
+    ClassLoader classLoader = mock(ClassLoader.class);
+    Extension extension = new Extension("my-ext", "file:///tmp/my-ext.jar", "1.2.3", "");
+    extension.setEnv("-");
+    extension.setRequestedExtensionId("-:my-ext:latest");
+    ExtensionConfig extensionConfig =
+        new ExtensionConfig(System.currentTimeMillis() + 6000, Collections.singletonList(extension), Collections.emptyList());
+
+    FileClient fileClient = mock(FileClient.class);
+    when(fileClient.getFile(anyString())).thenReturn(new File(""));
+
+    try (MockedStatic<ClassLoaderHelper> mockedStatic = mockStatic(ClassLoaderHelper.class)) {
+      when(ClassLoaderHelper.getClassLoader(any(), anyList())).thenReturn(classLoader);
+      ExtensionCache extensionCache = spy(new ExtensionCache(naksha));
+      doReturn(fileClient).when(extensionCache).getJarClient(anyString());
+
+      extensionCache.buildExtensionCache(extensionConfig);
+      Assertions.assertEquals(1, extensionCache.getCacheLength());
+
+      ClassLoader byCanonicalKey = extensionCache.getClassLoaderById("-:my-ext:1.2.3");
+      Assertions.assertNotNull(byCanonicalKey);
+
+      // "latest" alias must resolve to the same classloader as the canonical key.
+      ClassLoader byAlias = extensionCache.getClassLoaderById("-:my-ext:latest");
+      Assertions.assertEquals(byCanonicalKey, byAlias);
+    }
+  }
+
+  @Test
+  public void testBuildExtensionCache_dedupesSameCanonicalKey() throws IOException {
+    // Two Extension objects resolving to the same cache key must be downloaded/published once, not raced.
+    ClassLoader classLoader = mock(ClassLoader.class);
+
+    Extension aliasForm = new Extension("my-ext", "file:///tmp/my-ext.jar", "1.2.3", "");
+    aliasForm.setEnv("-");
+    aliasForm.setRequestedExtensionId("-:my-ext:latest");
+
+    Extension pinnedForm = new Extension("my-ext", "file:///tmp/my-ext.jar", "1.2.3", "");
+    pinnedForm.setEnv("-");
+    pinnedForm.setRequestedExtensionId("-:my-ext:1.2.3");
+
+    ExtensionConfig extensionConfig = new ExtensionConfig(
+        System.currentTimeMillis() + 6000, List.of(aliasForm, pinnedForm), Collections.emptyList());
+
+    FileClient fileClient = mock(FileClient.class);
+    when(fileClient.getFile(anyString())).thenReturn(new File(""));
+
+    try (MockedStatic<ClassLoaderHelper> mockedStatic = mockStatic(ClassLoaderHelper.class)) {
+      when(ClassLoaderHelper.getClassLoader(any(), anyList())).thenReturn(classLoader);
+      ExtensionCache extensionCache = spy(new ExtensionCache(naksha));
+      doReturn(fileClient).when(extensionCache).getJarClient(anyString());
+
+      extensionCache.buildExtensionCache(extensionConfig);
+
+      Assertions.assertEquals(1, extensionCache.getCacheLength());
+      mockedStatic.verify(() -> ClassLoaderHelper.getClassLoader(any(), anyList()), times(1));
+
+      ClassLoader byAlias = extensionCache.getClassLoaderById("-:my-ext:latest");
+      ClassLoader byPinnedVersion = extensionCache.getClassLoaderById("-:my-ext:1.2.3");
+      Assertions.assertEquals(classLoader, byAlias);
+      Assertions.assertEquals(classLoader, byPinnedVersion);
+    }
+  }
+
+  @Test
   public void testGetCachedExtensions() throws IOException {
     ClassLoader classLoader=mock(ClassLoader.class);
     ExtensionConfig extensionConfig=getExtensionConfig();

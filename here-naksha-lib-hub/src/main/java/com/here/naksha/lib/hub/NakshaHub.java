@@ -56,6 +56,7 @@ import com.here.naksha.lib.hub.storages.NHAdminStorage;
 import com.here.naksha.lib.hub.storages.NHSpaceStorage;
 import com.here.naksha.lib.psql.PsqlStorage;
 import java.util.*;
+import java.util.regex.Pattern;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -348,15 +349,26 @@ public class NakshaHub implements INaksha {
     FileClient fileClient = FileClientFactory.create(extensionRootPath);
 
     for (String extensionId : extensionIds) {
-      String extEnv = extensionId.split(":")[0];
-      String extensionIdWotEnv = extensionId.split(":")[1];
+      final ParsedExtensionId parsed = parseExtensionId(extensionId);
+      if (parsed == null) {
+        continue;
+      }
+
       try {
-        String version = fileClient.getFileContent(
-            extensionRootPath + extensionIdWotEnv + "/latest-" + extEnv.toLowerCase() + ".txt");
-        String exJson = fileClient.getFileContent(extensionRootPath + extensionIdWotEnv + "/"
-            + extensionIdWotEnv + "-" + version + "." + extEnv.toLowerCase() + ".json");
-        Extension extension = objectMapper.readValue(exJson, Extension.class);
-        extension.setEnv(extEnv);
+        final Extension extension;
+        if (parsed.isGlobal()) {
+          final String exJson = fileClient.getFileContent(extensionRootPath + parsed.name() + "/"
+              + parsed.name() + "-" + parsed.versionSegment() + ".json");
+          extension = objectMapper.readValue(exJson, Extension.class);
+        } else {
+          final String version = fileClient.getFileContent(extensionRootPath + parsed.name() + "/latest-"
+              + parsed.env().toLowerCase() + ".txt");
+          final String exJson = fileClient.getFileContent(extensionRootPath + parsed.name() + "/"
+              + parsed.name() + "-" + version + "." + parsed.env().toLowerCase() + ".json");
+          extension = objectMapper.readValue(exJson, Extension.class);
+        }
+        extension.setEnv(parsed.env());
+        extension.setRequestedExtensionId(extensionId);
         extList.add(extension);
 
       } catch (Exception e) {
@@ -365,6 +377,54 @@ public class NakshaHub implements INaksha {
     }
 
     return extList;
+  }
+
+  /** Parsed {@code <env>:<name>} or {@code <env>:<name>:<version|->} extensionId. */
+  record ParsedExtensionId(String env, String name, String versionSegment, boolean isGlobal) {}
+
+  /** A global version segment must be {@code latest} or a semver version (mirrors pipeline's VERSION_PATTERN). */
+  private static final Pattern GLOBAL_VERSION_SEGMENT_PATTERN =
+      Pattern.compile("^latest$|^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-rc[0-9A-Za-z-]+)?$");
+
+  static @Nullable ParsedExtensionId parseExtensionId(@NotNull String extensionId) {
+    // -1 limit keeps trailing empty segments, e.g. "dev:name:" must not collapse to 2 parts.
+    final String[] parts = extensionId.split(":", -1);
+    if (parts.length != 2 && parts.length != 3) {
+      logger.error("Invalid extensionId {}: expected <env>:<name> or <env>:<name>:<version|->", extensionId);
+      return null;
+    }
+    final String extEnv = parts[0];
+    final String extensionIdWotEnv = parts[1];
+    if (extEnv.isEmpty() || extensionIdWotEnv.isEmpty()) {
+      logger.error("Invalid extensionId {}: env and name segments must not be empty", extensionId);
+      return null;
+    }
+    if (parts.length == 3 && parts[2].isEmpty()) {
+      logger.error("Invalid extensionId {}: version segment must not be empty; omit it, or use '-'", extensionId);
+      return null;
+    }
+    // Legacy 2-segment ids default to "-" (no pinned version), same as before.
+    final String versionSegment = parts.length == 3 ? parts[2] : "-";
+    final boolean isGlobal = "-".equals(extEnv);
+
+    if (isGlobal && "-".equals(versionSegment)) {
+      logger.error(
+          "Invalid extensionId {}: a global extension requires an explicit version or 'latest'", extensionId);
+      return null;
+    }
+    if (!isGlobal && !"-".equals(versionSegment)) {
+      logger.error(
+          "Invalid extensionId {}: a real environment cannot be combined with an explicit version",
+          extensionId);
+      return null;
+    }
+    if (isGlobal && !GLOBAL_VERSION_SEGMENT_PATTERN.matcher(versionSegment).matches()) {
+      logger.error(
+          "Invalid extensionId {}: global version segment must be 'latest' or a valid version (e.g. 1.2.3)",
+          extensionId);
+      return null;
+    }
+    return new ParsedExtensionId(extEnv, extensionIdWotEnv, versionSegment, isGlobal);
   }
 
   @Override
