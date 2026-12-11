@@ -410,15 +410,13 @@ public class WriteFeatureApiTask extends AbstractApiTask<XyzResponse> {
         || NakshaError.FEATURE_EXISTS.equals(error.getCode()) && createIds.contains(error.getId());
   }
 
-  static NakshaFeature patchedFeature(
+  private NakshaFeature patchedFeature(
       @NotNull NakshaFeature featureFromRequest,
       @NotNull NakshaFeature featureToPatchFromStorage
   ) {
-    // The decoded feature may share mutable contents with a cached tuple. Patch and preprocess a private copy.
-    NakshaFeature featureCopy = featureToPatchFromStorage.copy(true);
-    Difference difference = DifferenceCalculator.calculateDifference(featureCopy, featureFromRequest);
+    Difference difference = DifferenceCalculator.calculateDifference(featureToPatchFromStorage, featureFromRequest);
     DifferenceFilter.removeAllRemoveOpFromMaps(difference);
-    return Patcher.patch(featureCopy, difference);
+    return Patcher.patch(featureToPatchFromStorage, difference);
   }
 
   private FeaturePreProcessor<NakshaFeature> preProcessor(List<String> removeTags, List<String> addTags) {
