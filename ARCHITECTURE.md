@@ -2,7 +2,7 @@
 This document grants an overview of the modules of the project and the basic architecture.
 
 ## Basic layout
-The project persists out of modules. The convention is: `{domain}-{department}-{type}-{module}`.
+The project persists out of modules. The convention is: `{domain}-{department}-{type}-{module}`, for example `here-naksha-lib-core`. Some modules (`common-http`, `cli`) do not use a listed type.
 
 The **domain** is the TLD (top level domain) of the organisation that contributes a module, and normally the one that maintains it. The TLD is written in reverse order notation. For example `here.com` becomes `com.here`. If the domain ends with `.com` this can be left away, therefore `com.here` is shortened to `here`.
 
@@ -14,32 +14,45 @@ The **type** is the module type, currently the following types are allowed:
 - **lib**: For libraries.
 - **handler**: For handlers used in the Naksha services.
 - **storage**: For storage implementations.
-- **data**: For data import/export implementations. These are used to convert incoming files into the common memory model and vice versa.
-  - Not yet available (TBD)
+- **data**: For data import/export implementations. None exist in v3 yet.
+
+## Module map (v3)
+Modules are the ones included in `settings.gradle.kts`. Dependencies are the project dependencies in each module's `build.gradle.kts`. Every module has a README with details where one exists.
+
+```text
+lib-base  <-  lib-auth, lib-diff, lib-psql, lib-mm-util, lib-circuit-breaker
+lib-base  <-  lib-core  <-  lib-ext-manager, lib-view
+lib-core + lib-view + storage-http (+ lib-auth, lib-circuit-breaker)  <-  lib-handlers
+lib-core + lib-psql + lib-handlers + lib-ext-manager  <-  lib-hub
+lib-core + lib-psql + lib-handlers + lib-diff  <-  handler-activitylog
+lib-base + lib-core + common-http (+ lib-circuit-breaker)  <-  storage-http
+app-service  ->  lib-core, lib-psql, storage-http, lib-hub, common-http, lib-diff, handler-activitylog, lib-mm-util (+ lib-auth)
+cli  ->  lib-base, lib-psql, lib-core
+```
 
 ## Applications and Services
-- [service-hub](here-naksha-app-service): The Naksha-Hub service that offers a REST API. It allows the installed the PLV8 storage into PostgresQL databases and uses the PSQL storage to access the data stores in such databases. Installation of PLV8 is optional, but required to allow manual SQL queries in the database.
-- **TBD**: [app-naksha](here-naksha-app-naksha): The Naksha CLI tool that allows to access data at the console. It comes with import and export functions and other useful features.
+- [app-service](here-naksha-app-service): The Naksha-Hub service that offers a REST API (OpenAPI document: `src/jvmMain/resources/swagger/openapi.yaml`). Build with `./gradlew :here-naksha-app-service:shadowJar`. It can install the PLV8 storage into PostgreSQL databases and uses the PSQL storage to access them. See the [README](README.md#build-and-run).
+- [cli](here-naksha-cli): The Naksha command-line tool. See its [README](here-naksha-cli/README.md).
 
 ## Handlers
-- [handler-activitylog](here-naksha-handler-activitylog): The activity-log handler, which returns downward compatibility to the activity log. This was a sub-service of Data-Hub that provides access to the change-log of a space. It added JSON patches into the objects and had a slightly different format than the current Naksha history, but can be restored from Naksha default storage history.
-- **TBD**: [handler-view](here-naksha-handler-view): A set of handlers to be used with [Naksha-Hub](here-naksha-service-hub) to create views. It comes with a handler that allows to combine spaces and/or collections from storages into a view. It utilizes [lib-view](here-naksha-lib-view) and fakes a storage, when combining spaces.
-- **TBD**: [handler-storage](here-naksha-handler-storage): The default storage handler that can interact with all storages implementing `IStorage` and allows to execute requests with them.
+- [handler-activitylog](here-naksha-handler-activitylog/README.md): The activity-log handler, which provides downward compatibility with the Data-Hub activity log. It returns Naksha history in the older format, including JSON patches, using [lib-diff](here-naksha-lib-diff).
+- Default handlers (`DefaultStorageHandler`, `DefaultViewHandler`, `AuthorizationEventHandler`, `TagFilterHandler`, `SourceIdHandler`) live in [lib-handlers](here-naksha-lib-handlers/README.md), not in separate handler modules.
 
 ## Storages
-- **TBD**: [storage-psql](here-naksha-storage-psql): A pure Java library that uses [lib-psql](here-naksha-lib-psql), and implements a connection pool with a `IStorage` in Java. It adds support to optimize read-queries and write-queries by using multiple connections in parallel for bulk processing, when accepting the risks coming with this.
-- [storage-http](here-naksha-storage-http): A pure Java library implements of a remote storage, accessed via HTTP.
-- **TBD**: [storage-datahub](here-naksha-storage-datahub): A pure Java library that implements a storage using the Data-Hub connector API, which allows to access AWS lambda or HTTP implementations.
-- **TBD**: [storage-ims](here-naksha-storage-http): A pure Java library that implements a storage that accesses the **Interactive Map Service** and uses the catalogs as databases with the layers used as collections.
+- [lib-psql](here-naksha-lib-psql): The PostgreSQL storage implementation (see Libraries).
+- [storage-http](here-naksha-storage-http/README.md): A JVM library that implements a remote storage accessed via HTTP.
 
 ## Libraries
-- [lib-view](here-naksha-lib-view): A pure Java library that allows to combine multiple collections into a logical collection. **TODO**: Port to Kotlin to make it working multi-platform.
-- [lib-heapcache](here-naksha-lib-heapcache): A pure Java library that allows to cache data on the Java Heap. It can be wrapped around any `IStorage`.
-- [lib-base](here-naksha-lib-base): A multi-platform framework written in Kotlin and compiled down to JavaScript, TypeScript and JVM. It allows to write code in Kotlin that then can be used in all these languages. The main purpose is to provide an in-memory data model that is type agnostic, but allows to attach proxies at runtime to gain type-safety. It comes out of the box with JSON serialization and deserialization capabilities.
-- [lib-geo](here-naksha-lib-geo): A multi-platform library, based upon **lib-base**, that provides proxies for Geo-JSON and adds support for geometry functions.
-- [lib-jbon](here-naksha-lib-jbon): A multi-platform library, based upon **lib-base**, that implements a binary encoding of data. The binaries are immutable and allow live reading. The library comes with a encoder/decoder. The format is optimized to minimize the size of data by using dictionaries to remove duplicates.
-- [lib-model](here-naksha-lib-model): A multi-platform library that provides the shared data model, used by the [Naksha-Hub](here-naksha-app-service) and other Naksha libraries. It mainly contains all the core APIs and classes needed across all platforms.
-- [lib-core](here-naksha-lib-core): A pure Java library that adds server side code on top of **lib-model**, which is multi-platform.
-- [lib-psql](here-naksha-lib-psql): A multi-platform library, that provides an implementation of the request/response model provided by [lib-model](here-naksha-lib-model) using PostgresQL queries. It requires a database connection provider to operate. All classes are prefixed with `Psql`. The library currently works via JDBC and within the PostgresQL database itself, when the [PLV8 JavaScript Extension](https://plv8.github.io/) is installed.
-- [lib-auth](here-naksha-lib-auth): A multi-platform library that provides authorization capabilities. It basically simplifies the access checks dramatically and comes with an extended documentation out of the box.
+- [lib-base](here-naksha-lib-base/README.md): A multi-platform framework written in Kotlin (JVM and JS) that provides the type-agnostic in-memory data model with runtime proxies and JSON serialization. It also contains the packages `naksha.model` (shared data model and core APIs such as `IStorage` and `ISession`), `naksha.geo` (GeoJSON proxies) and `naksha.jbon` (JBON2 binary encoding). Older documentation referred to these as the modules `lib-model`, `lib-geo` and `lib-jbon`; they are not separate modules in v3.
+- [lib-core](here-naksha-lib-core/README.md): A JVM-only Java library with the event pipeline, handler interfaces and server-side models, on top of lib-base.
+- [lib-psql](here-naksha-lib-psql): A multi-platform library that implements the lib-base storage API using PostgreSQL. It works via JDBC and inside the database when the [PLV8 JavaScript Extension](https://plv8.github.io/) is installed.
+- [lib-auth](here-naksha-lib-auth/README.md): A multi-platform library that matches user rights against required access rights.
+- [lib-diff](here-naksha-lib-diff/README.md): A multi-platform library that calculates differences between objects, applies patches and renders JSON patches.
+- [lib-hub](here-naksha-lib-hub/README.md): The NakshaHub implementation: admin and space storages, configuration and event pipelines.
+- [lib-handlers](here-naksha-lib-handlers/README.md): Default event handlers and their base class.
+- [lib-ext-manager](here-naksha-lib-ext-manager/README.md): Loads extensions into isolated class loaders.
+- [lib-view](here-naksha-lib-view): A JVM library that combines multiple collections into a logical collection (a view).
+- [lib-mm-util](here-naksha-lib-mm-util/README.md): Tools for handling common Map Object Model namespaces such as delta and meta.
+- [lib-circuit-breaker](here-naksha-lib-circuit-breaker): A JVM circuit-breaker library used by storage-http and lib-handlers. See the [circuit breaker guide](docs/HTTP_STORAGE_CIRCUIT_BREAKER.md).
+- [common-http](here-naksha-common-http): Shared HTTP code used by app-service and storage-http.
 
