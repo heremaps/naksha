@@ -91,6 +91,8 @@ internal class PsqlConfigBuilder : IStorageConfigBuilder {
             .withDb(answers.getValue("db"))
             .withUser(answers.getValue("user"))
             .withPassword(answers.getValue("password"))
-        return Platform.toJSON(PgConfig(answers.getValue("id")).withMaster(master))
+        val config = PgConfig(answers.getValue("id")).withMaster(master)
+        config.maintenanceJobs = false
+        return Platform.toJSON(config)
     }
 }

@@ -247,11 +247,17 @@ SELECT jsondata, ST_AsEWKB(geo) AS geo FROM schema.col_hst hst, min_txn n
         if (request.ignoreTransactions) tuples.ensureCapacity(request.chunkSize)
         var txn = Long.MIN_VALUE
         var txnVersion = 0L
+        val ids = HashSet<String>()
+        var cut = false
         try {
             while (!_closed && cursor.next()) {
                 val jsonData : JvmMap = cursor["jsondata"]
                 val geoData : ByteArray = cursor["geo"]
                 val feature = jsonData.proxy(NakshaFeature::class)
+                if (request.ignoreTransactions && !ids.add(feature.id)) {
+                    cut = true
+                    break
+                }
                 val xyz = (jsonData["properties"] as JvmMap)["@ns:com:here:xyz"] as JvmMap // to avoid proxy creations when using feature.properties.xyz
                 val uuid = xyz["uuid"] as String
                 val featureSeq = parseLong(uuid, uuid.lastIndexOf(':') + 1, uuid.length, 10)
@@ -267,7 +273,8 @@ SELECT jsondata, ST_AsEWKB(geo) AS geo FROM schema.col_hst hst, min_txn n
                 val streamTuple = StreamTuple(
                     id = id,
                     feature = feature.platformObject(),
-                    version = (txnVersion and DATE_BITS_MASK) or (featureSeq shl 2) or action.longValue
+                    version = (txnVersion and DATE_BITS_MASK) or (featureSeq shl 2) or action.longValue,
+                    action = action,
                 )
                 tuples.add(streamTuple)
             }
@@ -289,7 +296,7 @@ SELECT jsondata, ST_AsEWKB(geo) AS geo FROM schema.col_hst hst, min_txn n
         _stateLock.withLock {
             throwIfFailed()
             if (_closed) return null
-            if (request.ignoreTransactions && chunk.tuples.size < request.chunkSize) _hasNext = false
+            if (request.ignoreTransactions && !cut && chunk.tuples.size < request.chunkSize) _hasNext = false
             if (!request.ignoreTransactions && (txn == Long.MIN_VALUE || txn == Version.HEAD.number)) _hasNext = false
             _nextVersionToRead = resumePointOf(chunk) ?: _nextVersionToRead
             _pending.addLast(chunk)

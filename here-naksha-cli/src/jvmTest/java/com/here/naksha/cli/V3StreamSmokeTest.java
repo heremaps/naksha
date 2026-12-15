@@ -3,6 +3,7 @@ package com.here.naksha.cli;
 import com.here.naksha.cli.stream.CliContext;
 import com.here.naksha.cli.stream.StorageProviders;
 import naksha.base.Platform;
+import naksha.model.IReadSession;
 import naksha.model.IStorage;
 import naksha.model.Naksha;
 import naksha.model.NakshaContext;
@@ -11,6 +12,7 @@ import naksha.model.objects.NakshaCatalog;
 import naksha.model.objects.NakshaCollection;
 import naksha.model.objects.NakshaFeature;
 import naksha.model.objects.NakshaStorage;
+import naksha.model.request.ReadFeatures;
 import naksha.model.request.Response;
 import naksha.model.request.SuccessResponse;
 import naksha.model.request.Write;
@@ -23,17 +25,21 @@ import org.junit.jupiter.api.io.TempDir;
 import picocli.CommandLine;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static naksha.model.RandomFeatures.randomFeatures;
 import static org.junit.jupiter.api.Assertions.*;
 
-/** End-to-end: sync a v3 collection into the null storage through the CLI commands. */
+/** End-to-end: sync a v3 collection into the null storage and into another v3 collection through the CLI commands. */
 class V3StreamSmokeTest {
     private static final int CREATED = 30;
     private static final int UPDATED = 5;
@@ -107,6 +113,19 @@ class V3StreamSmokeTest {
         assertOk(run(answers, "stream", "create", "--name", "smoke"));
     }
 
+    private static Map<String, NakshaFeature> read(String catalog, String collection) {
+        ReadFeatures request = new ReadFeatures();
+        request.setCatalogId(catalog);
+        request.setCollectionId(collection);
+        try (IReadSession session = storage.newReadSession(options)) {
+            Response response = session.execute(request);
+            assertInstanceOf(SuccessResponse.class, response, () -> Platform.toJSON(response));
+            Map<String, NakshaFeature> features = new HashMap<>();
+            for (NakshaFeature f : ((SuccessResponse) response).getFeatures()) features.put(f.getId(), f);
+            return features;
+        }
+    }
+
     private static void assertOk(Run r) {
         assertEquals(0, r.exitCode(), r.out() + r.err());
     }
@@ -127,6 +146,29 @@ class V3StreamSmokeTest {
 
         insert(c[0], c[1], 10);
         assertCopied(10, "sync", "smoke", "--continue");
+    }
+
+    @Test
+    void syncIntoAnotherV3Collection() throws IOException {
+        String[] c = seed();
+        Map<String, NakshaFeature> source = read(c[0], c[1]);
+        String deleted = source.keySet().iterator().next();
+        write(new Write().deleteFeatureById(c[0], c[1], deleted));
+        String v3 = String.join("\n", Platform.getTestStorageId(), master.getHost(), String.valueOf(master.getPort()),
+                master.getDb(), master.getUser(), master.getPassword()) + "\n";
+        assertOk(run(v3, "config", "create", "--name", "v3", "--provider", "v3"));
+        assertTrue(Files.readString(home.resolve("config/v3.json")).replaceAll("\\s", "").contains("\"maintenanceJobs\":false"));
+        String answers = String.join("\n", "v3", c[0], c[1], "v3", "", "copy", "", "", "", "", "7") + "\n";
+        assertOk(run(answers, "stream", "create", "--name", "copy"));
+
+        assertCopied(CREATED + UPDATED + 1, "sync", "copy");
+
+        Map<String, NakshaFeature> copy = read(c[0], "copy");
+        source.remove(deleted);
+        assertEquals(source.keySet(), copy.keySet());
+        for (NakshaFeature f : source.values()) {
+            assertEquals(f.getProperties().get("alias"), copy.get(f.getId()).getProperties().get("alias"));
+        }
     }
 
     @Test
