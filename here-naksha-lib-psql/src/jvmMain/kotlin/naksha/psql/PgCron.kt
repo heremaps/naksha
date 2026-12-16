@@ -23,18 +23,26 @@ internal object PgCron {
   private class Target(val name: String, val oid: Long, val schema: Long, val version: Long,
     val cronDatabase: String, val serverAddress: String, val serverPort: Int)
 
-  /** Ensure exactly one current-role job for this verified database identity plus one shared cleanup job. Initialization failures after database commit are safe to retry. @since 3.0 */
-  fun ensure(instance: PgInstance, storageId: Id, sslMode: String = "prefer") {
+  /** Ensure exactly one control-identity-owned job for this verified target plus one shared cleanup job. Initialization failures after database commit are safe to retry. @since 3.0 */
+  fun ensure(
+    instance: PgInstance,
+    storageId: Id,
+    sslMode: String = "prefer",
+    maintenanceInstance: PgInstance? = null
+  ) {
     try {
       val target = target(instance, storageId, sslMode)
-      connect(instance, target.cronDatabase, sslMode).use { conn ->
+      val controlInstance = controlInstance(target, instance, maintenanceInstance)
+      connect(controlInstance, target.cronDatabase, sslMode).use { conn ->
         conn.autoCommit = false
         try {
           lockInstaller(conn)
           execute(conn, "CREATE EXTENSION IF NOT EXISTS pg_cron")
           ownControlSchema(conn)
           val localCommand = maintenanceCommand(target, storageId)
-          val command = if (target.name == target.cronDatabase) localCommand else {
+          // A separate maintenance identity cannot directly run target-owned maintenance SQL,
+          // even when the target database is also pg_cron's control database.
+          val command = if (target.name == target.cronDatabase && controlInstance.user == instance.user) localCommand else {
             val extension = prepareDblink(conn, target, instance, sslMode)
             // Fail before registering a job if server-side authentication or routing cannot reach the verified target.
             conn.prepareStatement("SELECT $extension.dblink_exec(?::text, ?::text)").use { query ->
@@ -56,14 +64,20 @@ internal object PgCron {
       // Do not retain JDBC causes, SQL text, connection configuration or server authentication diagnostics.
       val detail = if (failure is NakshaException) failure.error.msg else "SQLSTATE ${(failure as? SQLException)?.sqlState ?: "unavailable"}"
       throw NakshaException(NakshaError.INITIALIZATION_FAILED,
-        "Naksha database initialization committed, but pg_cron maintenance setup failed ($detail). Configure preloaded pg_cron, its designated database, a shared installer/maintenance role and server-side job authentication. Different target databases also require dblink, USAGE on dblink_fdw and password-authenticated server-side TCP. Then retry initialization; or explicitly set maintenanceJobs=false for external scheduling.")
+        "Naksha database initialization committed, but pg_cron maintenance setup failed ($detail). Configure preloaded pg_cron, its designated control database, a maintenance identity for shared cron objects, and server-side job authentication. Different target and maintenance identities require dblink, USAGE on dblink_fdw and password-authenticated server-side TCP. Then retry initialization; or explicitly set maintenanceJobs=false for external scheduling.")
     }
   }
 
   /** Remove only a verified target's managed job and its private dblink mapping; shared cleanup and unrelated jobs remain installed. @since 3.0 */
-  fun remove(instance: PgInstance, storageId: Id, sslMode: String = "prefer") {
+  fun remove(
+    instance: PgInstance,
+    storageId: Id,
+    sslMode: String = "prefer",
+    maintenanceInstance: PgInstance? = null
+  ) {
     val target = target(instance, storageId, sslMode)
-    connect(instance, target.cronDatabase, sslMode).use { conn ->
+    val controlInstance = controlInstance(target, instance, maintenanceInstance)
+    connect(controlInstance, target.cronDatabase, sslMode).use { conn ->
       conn.autoCommit = false
       try {
         lockInstaller(conn)
@@ -91,6 +105,13 @@ internal object PgCron {
   private fun lockInstaller(conn: Connection) {
     execute(conn, "SET LOCAL lock_timeout = '10s'; SET LOCAL statement_timeout = '60s'; SET LOCAL row_security = on")
     execute(conn, "SELECT pg_catalog.pg_advisory_xact_lock(1852531051, 1668444014)")
+  }
+
+  private fun controlInstance(target: Target, targetInstance: PgInstance, configured: PgInstance?): PgInstance {
+    if (configured != null && configured.database != target.cronDatabase) {
+      throw illegalState("Maintenance instance database must match the configured pg_cron control database")
+    }
+    return configured ?: targetInstance
   }
 
   private fun target(instance: PgInstance, storageId: Id, sslMode: String): Target {

@@ -4,6 +4,7 @@ import naksha.base.AnyObject
 import naksha.base.NotNullProperty
 import naksha.base.NullableProperty
 import naksha.base.StringList
+import naksha.base.NakshaError.NakshaErrorCompanion.ILLEGAL_ARGUMENT
 import naksha.base.NakshaError.NakshaErrorCompanion.ILLEGAL_STATE
 import naksha.base.NakshaException
 import naksha.base.PlatformObject
@@ -35,6 +36,7 @@ class PgConfig() : NakshaStorage() {
     private val MASTER = NotNullProperty<PgConfig, PgInstanceConfig>(PgInstanceConfig::class) { self, _ ->
       self.getMasterOrNull() ?: throw NakshaException(ILLEGAL_STATE, "master not found")
     }
+    private val MAINTENANCE_INSTANCE = NullableProperty<PgConfig, PgInstanceConfig>(PgInstanceConfig::class)
     private val REPLICAS_LIST = NotNullProperty<PgConfig, PgInstanceConfigList>(PgInstanceConfigList::class) { _,_ ->
       PgInstanceConfigList() }
     private val BOOLEAN_FALSE = NullableProperty<PgConfig, Boolean>(Boolean::class) { _, _ -> false }
@@ -100,6 +102,48 @@ class PgConfig() : NakshaStorage() {
   }
 
   /**
+   * Optional identity for the pg_cron control database. When absent, maintenance jobs use [master].
+   * Its host and port must address the same PostgreSQL cluster as [master], and its database must
+   * match the cluster's `cron.database_name`. Naksha owns its shared cron schema, jobs, foreign
+   * servers, and mappings as this identity, while dblink connects to each target using that target's
+   * [master] credentials. The target's own schema and objects remain initialized as [master].
+   * @since 3.0
+   */
+  var maintenanceInstance: PgInstanceConfig? by MAINTENANCE_INSTANCE
+
+  /**
+   * Return the explicitly configured pg_cron control identity, if present. Supports both a
+   * [PgInstanceConfig] object and the JDBC URI form accepted for [master].
+   * @since 3.0
+   */
+  fun getMaintenanceInstanceOrNull(): PgInstanceConfig? {
+    val raw = getRaw("maintenanceInstance")
+    if (raw is PlatformObject) return raw.proxy(PgInstanceConfig::class)
+    if (raw == null) return null
+    if (raw is String) return PgInstanceConfig.fromUri(raw)
+    throw NakshaException(ILLEGAL_ARGUMENT, "maintenanceInstance must be a PostgreSQL instance object or JDBC URI")
+  }
+
+  /**
+   * Sets the optional pg_cron control identity and returns this.
+   * @param instance the identity to use for cron control objects.
+   * @return this.
+   * @since 3.0
+   */
+  fun withMaintenanceInstance(instance: PgInstanceConfig): PgConfig {
+    this.maintenanceInstance = instance
+    return this
+  }
+
+  /**
+   * Sets the optional pg_cron control identity from a JDBC URI and returns this.
+   * @param uri the control-instance URI.
+   * @return this.
+   * @since 3.0
+   */
+  fun withMaintenanceInstanceUri(uri: String): PgConfig = withMaintenanceInstance(PgInstanceConfig.fromUri(uri))
+
+  /**
    * The list of PostgresQL replicas.
    * @since 3.0
    */
@@ -126,7 +170,7 @@ class PgConfig() : NakshaStorage() {
   val override by BOOLEAN_FALSE
 
   /**
-   * Register an eight-hour database maintenance job and cluster orphan cleanup when JVM initialization permits creation/upgrades. Requires preloaded pg_cron and access to its designated database using the master role. Disable explicitly for externally scheduled databases and isolated tests; PLV8 attachment never configures cluster jobs.
+   * Register an eight-hour database maintenance job and cluster orphan cleanup when JVM initialization permits creation/upgrades. Requires preloaded pg_cron and access to its designated database using [maintenanceInstance] or, when absent, [master]. Disable explicitly for externally scheduled databases and isolated tests; PLV8 attachment never configures cluster jobs.
    * @since 3.0
    */
   var maintenanceJobs: Boolean by BOOLEAN_TRUE
@@ -172,6 +216,8 @@ class PgConfig() : NakshaStorage() {
             maintenanceSslMode == otherConfig.maintenanceSslMode &&
         version == otherConfig.version &&
         pgInstancesEquals(getMasterOrNull(), otherConfig.getMasterOrNull()) &&
+        pgInstancesEquals(getMaintenanceInstanceOrNull() ?: getMasterOrNull(),
+            otherConfig.getMaintenanceInstanceOrNull() ?: otherConfig.getMasterOrNull()) &&
         replicasEquals(replicas, otherConfig.replicas)
   }
 

@@ -123,6 +123,7 @@ actual open class PgStorage() : AbstractStorage<PgConfig>() {
             //       The PsqlAdminMap will use connections!
             logger.info("Create cluster for storage '$id'")
             val master = PgInstance.get(_config.masterUri)
+            val maintenance = _config.getMaintenanceInstanceOrNull()?.let { PgInstance.of(it) }
             val replicas = mutableListOf<PgInstance>()
             for (replicaUri in _config.replicaUris) {
                 if (replicaUri == null) continue
@@ -139,7 +140,7 @@ actual open class PgStorage() : AbstractStorage<PgConfig>() {
               )
               if (_config.maintenanceJobs && ((create ?: _config.create) || (upgrade ?: _config.upgrade) || _config.override == true)) {
                 // Admin initialization has committed. A failed scheduler setup is reported explicitly and can be retried without reinstalling the database.
-                PgCron.ensure(master, this.id, _config.maintenanceSslMode)
+                PgCron.ensure(master, this.id, _config.maintenanceSslMode, maintenance)
               }
               _database = db
             } catch (failure: Throwable) {
@@ -161,7 +162,8 @@ actual open class PgStorage() : AbstractStorage<PgConfig>() {
      * @since 3.0
      */
     fun removeMaintenanceJob() {
-      PgCron.remove(cluster.master, this.id, config.maintenanceSslMode)
+      val maintenance = config.getMaintenanceInstanceOrNull()?.let { PgInstance.of(it) }
+      PgCron.remove(cluster.master, this.id, config.maintenanceSslMode, maintenance)
     }
 
     actual override fun newWriteSession(options: SessionOptions?): IWriteSession
