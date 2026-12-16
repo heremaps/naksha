@@ -595,6 +595,17 @@ open class PgWriter internal constructor(
         WriteOp.DELETE, WriteOp.PURGE -> {
           // Deletes carry no tuple-number; PgWriterDelete resolves the existing HEAD by feature-number.
           if (pgWrite.isTransactionModification) throw forbidden("Transactions must not be deleted or purged")
+          val source = pgWrite.feature
+          if (op == WriteOp.DELETE && source != null && session.explicitDeletes && pgWrite.isFeatureModification) {
+            val tnMember = dbCollection.naksha.validatedMembers.useMember(StandardMembers.Tn)
+            val f = Tuple.shallowCopy(source, arrayOf(tnMember.path))
+            tnMember.delete(f)
+            val tuple = encode(pgWrite, f, Action.DELETE, null)
+            if (tuple != null) {
+              pgWrite.tuple = tuple
+              pgWrite.tupleNumber = tuple.tupleNumber
+            }
+          }
         }
         else -> throw illegalArg("Unknown write operation: $op")
       }
@@ -662,7 +673,7 @@ WHERE n.nspname = $1 AND c.relname = $2
         WriteOp.CREATE -> PgMutationOp.CREATE
         WriteOp.UPSERT -> PgMutationOp.UPSERT
         WriteOp.UPDATE -> PgMutationOp.UPDATE
-        WriteOp.DELETE -> PgMutationOp.DELETE
+        WriteOp.DELETE -> if (write.tuple != null) PgMutationOp.EXPLICIT_DELETE else PgMutationOp.DELETE
         WriteOp.PURGE -> PgMutationOp.PURGE
         else -> throw illegalArg("Unknown write operation: ${write.op}")
       }

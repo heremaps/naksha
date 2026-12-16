@@ -186,4 +186,77 @@ class PsqlStreamWriteTest : PgTestBase(collection = null) {
             }
         }
     }
+    @Test
+    fun keepsTheMetadataOfDeletes() {
+        useCatalog(null)
+        val target = "stream_write_delete_meta"
+        fun state(id: String, cc: Int, updatedAt: Long, author: String) = tuple(
+            """{"id":"$id","type":"Feature","properties":{"n":$cc,"@ns:com:here:xyz":{"createdAt":1000,"updatedAt":$updatedAt,""" +
+                """"changeCount":$cc,"author":"$author","authorTs":$updatedAt,"appId":"$author-app"}}}""",
+            if (cc == 1) Action.CREATE else Action.DELETE,
+        )
+        session().use { session ->
+            val chunks = Chunks(session)
+            session.write(chunks.of(listOf(state("d1", 1, 2000, "alice"))), Id(catalog.id), Id(target))
+            session.write(chunks.of(listOf(state("d1", 2, 5000, "bob"), state("never", 2, 5000, "bob"))), Id(catalog.id), Id(target))
+            session.write(chunks.of(listOf(state("d1", 2, 5000, "bob"))), Id(catalog.id), Id(target))
+            assertEquals(emptyList(), chunks.failures)
+            assertEquals(3, chunks.acknowledged.size)
+        }
+        assertEquals(emptySet(), read(target).keys)
+        val tombstone = read(target, deleted = true).getValue("d1")
+        val xyz = tombstone.properties["@ns:com:here:xyz"] as Map<*, *>
+        assertEquals("DELETE", xyz["action"])
+        assertEquals(2, (tombstone.properties["n"] as Number).toInt())
+        assertEquals(1000L, (xyz["createdAt"] as Number).toLong())
+        assertEquals(5000L, (xyz["updatedAt"] as Number).toLong())
+        assertEquals(2, (xyz["changeCount"] as Number).toInt())
+        assertEquals("bob", xyz["author"])
+        assertEquals("bob-app", xyz["appId"])
+    }
+    @Test
+    fun countsDeletesOfSourcesWithoutChangeCount() {
+        useCatalog(null)
+        val target = "stream_write_delete_count"
+        fun state(id: String, n: Int, action: Action) = tuple(
+            """{"id":"$id","type":"Feature","properties":{"n":$n,"@ns:com:here:xyz":{"createdAt":1000,"updatedAt":${1000 + n}}}}""",
+            action,
+        )
+        session().use { session ->
+            val chunks = Chunks(session)
+            session.write(chunks.of(listOf(state("a", 1, Action.CREATE), state("b", 1, Action.CREATE))), Id(catalog.id), Id(target))
+            session.write(chunks.of(listOf(state("a", 2, Action.UPDATE))), Id(catalog.id), Id(target))
+            session.write(chunks.of(listOf(state("a", 2, Action.DELETE), state("b", 1, Action.DELETE))), Id(catalog.id), Id(target))
+            assertEquals(emptyList(), chunks.failures)
+        }
+        val deleted = read(target, deleted = true)
+        for ((id, cc, updatedAt) in listOf(Triple("a", 3, 1002L), Triple("b", 2, 1001L))) {
+            val xyz = deleted.getValue(id).properties["@ns:com:here:xyz"] as Map<*, *>
+            assertEquals("DELETE", xyz["action"], "action of $id")
+            assertEquals(cc, (xyz["changeCount"] as Number).toInt(), "changeCount of $id")
+            assertEquals(updatedAt, (xyz["updatedAt"] as Number).toLong(), "updatedAt of $id")
+        }
+    }
+    @Test
+    fun keepsAMissingAppIdAndAuthorOfTheSource() {
+        useCatalog(null)
+        val target = "stream_write_null_app"
+        session().use { session ->
+            val chunks = Chunks(session)
+            session.write(
+                chunks.of(listOf(
+                    tuple("""{"id":"n1","type":"Feature","properties":{"@ns:com:here:xyz":{"createdAt":1000,"updatedAt":2000,"appId":null,"author":null}}}"""),
+                    tuple("""{"id":"n2","type":"Feature","properties":{"n":1}}"""),
+                )),
+                Id(catalog.id), Id(target),
+            )
+            assertEquals(emptyList(), chunks.failures)
+        }
+        val written = read(target)
+        val source = written.getValue("n1").properties["@ns:com:here:xyz"] as Map<*, *>
+        assertEquals(null, source["appId"])
+        assertEquals(null, source["author"])
+        val plain = written.getValue("n2").properties["@ns:com:here:xyz"] as Map<*, *>
+        assertEquals(newSessionOptions().appId, plain["appId"])
+    }
 }
