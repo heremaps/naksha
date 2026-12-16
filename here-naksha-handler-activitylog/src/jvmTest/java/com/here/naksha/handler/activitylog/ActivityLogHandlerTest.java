@@ -257,6 +257,46 @@ class ActivityLogHandlerTest {
   }
 
   @Test
+  void completeHistoryDoesNotLookUpCreatePredecessor() {
+    Guid created = guid("complete", Version.now(1L, Action.CREATE));
+    Guid updated = guid("complete", Version.now(2L, Action.UPDATE));
+    List<ReadRequest> predecessorRequests = new ArrayList<>();
+    configureSpaceStorage(
+        initialHistoryAwareRequestReturns(List.of(
+            nakshaFeature("complete").withUuid(created.toString()).withNuuid(updated.toString()).withAction(Action.CREATE).build(),
+            nakshaFeature("complete").withUuid(updated.toString()).withAction(Action.UPDATE).build())),
+        capturingOnlyPredecessorRequest(predecessorRequests));
+
+    Response result = handler.processEvent(eventWith(new ReadFeatures()));
+
+    assertInstanceOf(SuccessResponse.class, result);
+    assertEquals(2, ((SuccessResponse) result).getFeatures().size());
+    assertTrue(predecessorRequests.isEmpty());
+  }
+
+  @ParameterizedTest
+  @MethodSource("actionsWithPredecessors")
+  void mixedHistoryLooksUpOnlyNonCreatePredecessors(Action action) {
+    Guid created = guid("created", Version.now(1L, Action.CREATE));
+    Guid missing = guid("missing", Version.now(2L, action));
+    List<ReadRequest> predecessorRequests = new ArrayList<>();
+    configureSpaceStorage(
+        initialHistoryAwareRequestReturns(List.of(
+            nakshaFeature("created").withUuid(created.toString()).withAction(Action.CREATE).build(),
+            nakshaFeature("missing").withUuid(missing.toString()).withAction(action).build())),
+        capturingOnlyPredecessorRequest(predecessorRequests));
+
+    assertInstanceOf(SuccessResponse.class, handler.processEvent(eventWith(new ReadFeatures())));
+
+    assertEquals(1, predecessorRequests.size());
+    assertTrue(containsNextVersionMetaQuery((ReadFeatures) predecessorRequests.get(0), missing.tupleNumber));
+  }
+
+  private static Stream<Action> actionsWithPredecessors() {
+    return Stream.of(Action.UPDATE, Action.DELETE);
+  }
+
+  @Test
   void shouldNotCalculateDiffAfterDeletion() throws Exception {
     // Given
     //TODO is this still relevant? Are deleted features still stored?
@@ -395,7 +435,8 @@ class ActivityLogHandlerTest {
 
   private NakshaFeature featureWithUuidOnly(String uuid) {
     return featureWithXyzFields(Map.of(
-        XyzNs.UUID, uuid
+        XyzNs.UUID, uuid,
+        XyzNs.ACTION, Action.UPDATE
     ));
   }
 

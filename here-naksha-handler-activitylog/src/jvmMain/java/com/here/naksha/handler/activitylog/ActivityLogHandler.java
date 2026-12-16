@@ -107,7 +107,6 @@ public class ActivityLogHandler extends AbstractEventHandler {
   }
 
   private List<NakshaFeature> activityLogFeatures(ReadFeatures readFeatures, NakshaContext context) {
-    Naksha.cache.clear(); // TODO CASL-1107: this effectively kills TupleCache but there's no other way to ensure references to TNs are present
     CollectedFeatures collectedFeatures = collectInitialFeatures(readFeatures, context);
     List<FeatureWithPredecessor> featuresWithPredecessors = featuresWithPredecessors(collectedFeatures, context);
     return featuresEnhancedWithActivity(featuresWithPredecessors);
@@ -147,6 +146,7 @@ public class ActivityLogHandler extends AbstractEventHandler {
 
   private void collectMissingPredecessors(CollectedFeatures collectedFeatures, NakshaContext context) {
     List<TupleNumber> tnsOfRootsMissingPredecessor = collectedFeatures.activityLogRoots.stream()
+        .filter(f -> !Action.CREATE.equals(f.getProperties().getXyz().getAction()))
         .filter(f -> !collectedFeatures.allByNuuid.containsKey(f.getProperties().getXyz().getUuid()))
         .map(XyzMembers.XyzTn::readTupleNumber)
         .toList();
