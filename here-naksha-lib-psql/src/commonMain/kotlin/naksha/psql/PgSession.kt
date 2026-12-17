@@ -760,6 +760,8 @@ JOIN lookup ON (lookup.$FN, lookup.$VERSION) = (t.$FN, t.$VERSION)"""
 
     private var _logOptions: SessionOptions? = null
 
+    internal var explicitDeletes: Boolean = false
+
     /**
      * If all queries should be logged.
      * @since 3.0

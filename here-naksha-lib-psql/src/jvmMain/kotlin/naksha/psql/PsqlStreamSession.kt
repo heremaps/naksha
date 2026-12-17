@@ -1,6 +1,7 @@
 package naksha.psql
 
 import naksha.base.Action
+import naksha.base.AnyObject
 import naksha.base.Id
 import naksha.base.NakshaError
 import naksha.base.NakshaError.NakshaErrorCompanion.CLOSED
@@ -26,6 +27,8 @@ import naksha.model.objects.NakshaTx
 import naksha.model.objects.XyzMembers
 import naksha.model.objects.XyzProcessors
 import naksha.model.request.ErrorResponse
+import naksha.model.request.ReadFeatures
+import naksha.model.request.SuccessResponse
 import naksha.model.request.Write
 import naksha.model.request.WriteRequest
 import naksha.model.streaming.Stream
@@ -90,15 +93,21 @@ class PsqlStreamSession(
         }
         val error = try {
             val collection = collections.getOrPut(catalogId to collectionId) { ensureCollection(catalogId, collectionId) }
-            val request = WriteRequest()
-            for (t in chunk.tuples) {
-                request.add(
-                    if (t.action == Action.DELETE) Write().deleteFeatureById(collection, t.id.text)
-                    else Write().upsertFeature(collection, t.feature.proxy(NakshaFeature::class), false)
-                )
-            }
-            pgStorage.newWriteSession(options).use { session ->
+            (pgStorage.newWriteSession(options) as PgSession).use { session ->
+                session.explicitDeletes = true
                 keepSourceMetadata(session.processors)
+                val live = liveFeatures(session, collection, chunk.tuples.filter { it.action == Action.DELETE && hasMetadata(it) })
+                val request = WriteRequest()
+                for (t in chunk.tuples) {
+                    val changeCount = live[t.id.text]
+                    request.add(
+                        when {
+                            t.action != Action.DELETE -> Write().upsertFeature(collection, t.feature.proxy(NakshaFeature::class), false)
+                            changeCount != null -> Write().deleteFeature(collection, counted(t, changeCount + 1), false)
+                            else -> Write().deleteFeatureById(collection, t.id.text)
+                        }
+                    )
+                }
                 val response = session.execute(request)
                 if (response is ErrorResponse) {
                     session.rollback()
@@ -114,6 +123,27 @@ class PsqlStreamSession(
             NakshaError(EXCEPTION, e.message ?: e.toString(), e)
         }
         if (error == null) chunk.acknowledge() else chunk.fail(error)
+    }
+
+    private fun hasMetadata(t: StreamTuple): Boolean = ((t.feature as Map<*, *>)["properties"] as? Map<*, *>)?.get(XYZ) is Map<*, *>
+
+    private fun counted(t: StreamTuple, changeCount: Int): NakshaFeature {
+        val feature = Tuple.shallowCopy(t.feature.proxy(NakshaFeature::class), arrayOf(XyzMembers.XyzChangeCount.path))
+        XyzMembers.XyzChangeCount.write(feature, changeCount)
+        return feature
+    }
+
+    private fun liveFeatures(session: PgSession, collection: NakshaCollection, deletes: List<StreamTuple>): Map<String, Int> {
+        if (deletes.isEmpty()) return emptyMap()
+        val response = session.execute(ReadFeatures().apply {
+            catalogId = collection.catalogId
+            collectionId = collection.id
+            for (t in deletes) featureIds += t.id.text
+        })
+        if (response is ErrorResponse) throw NakshaException(response.error)
+        val live = HashMap<String, Int>()
+        for (f in (response as SuccessResponse).features) if (f != null) live[f.id] = (f.getPath("properties", XYZ, "changeCount") as? Number)?.toInt() ?: 0
+        return live
     }
 
     private fun keepSourceMetadata(processors: MemberProcessorMap) {
@@ -467,16 +497,18 @@ WHERE nv = ${Version.HEAD.number} AND $version >= $1 AND $version <= $2 ORDER BY
 
     companion object {
         private const val CURSOR = "psqlCursor"
+        private const val XYZ = "@ns:com:here:xyz"
         private const val TX_PAGE = 500
         private val INT8 = PgType.INT64.text
 
         private val keepOrNow = IMemberProcessor { _, _, _, _, value -> (value as? Number)?.toLong() ?: Platform.currentMillis() }
         private val keepChangeCount = IMemberProcessor { _, _, feature, member, value -> member.readLong(feature)?.toInt() ?: value }
-        private val keepAuthor = IMemberProcessor { session, _, _, _, value ->
-            value as? String ?: session?.options?.author ?: NakshaContext.currentContext().author
+        private fun hasXyz(feature: AnyObject, key: String): Boolean = (feature.getPath("properties", XYZ) as? Map<*, *>)?.containsKey(key) == true
+        private val keepAuthor = IMemberProcessor { session, _, feature, _, value ->
+            if (hasXyz(feature, "author")) value as? String else session?.options?.author ?: NakshaContext.currentContext().author
         }
-        private val keepAppId = IMemberProcessor { session, _, _, _, value ->
-            value as? String ?: session?.options?.appId ?: NakshaContext.currentContext().appId
+        private val keepAppId = IMemberProcessor { session, _, feature, _, value ->
+            if (hasXyz(feature, "appId")) value as? String else session?.options?.appId ?: NakshaContext.currentContext().appId
         }
 
         private fun copyWith(request: StreamRequest, key: String, value: Long): StreamRequest {
