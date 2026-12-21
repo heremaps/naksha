@@ -39,7 +39,7 @@ Contributors are expected to make changes into their own `feature_*` branches, c
 # Local execution
 
 From Local machine:
-* Validate service builds and starts - as per [Getting Started](README.md#getting-started) section.
+* Validate service builds and starts - as per [Getting Started](README.md#build-and-run) section.
 * Validate your changes and normal functioning of service as per [Usage](README.md#usage) instructions.
 
 # Before making a pull-request

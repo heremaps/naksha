@@ -83,3 +83,26 @@ Eventually, when the data need to be written into the database or send to the cl
 
 ## KClass
 All proxies require a `KClass`, which is very basic reflection type needed as helper to late create proxies at runtime and to cast children of proxies. In Java there is a helper method to simplify the usage of this Kotlin specific type: `Base.klassFor(SomeJava.class)`.
+
+## Packages in this module
+`lib-base` also contains the packages that earlier documentation described as the separate modules `lib-model`, `lib-geo` and `lib-jbon`. No such Gradle modules exist in `settings.gradle.kts`; their code lives under `src/commonMain/kotlin/naksha/`:
+
+| Package | Contents |
+| --- | --- |
+| `naksha.base` | Platform abstraction (`Base`, `BaseObject`, `BaseMap`, `BaseList`, `Int64`, proxies). |
+| `naksha.model` | Shared data model and core APIs: `IStorage`, `ISession`, `IReadSession`, `IWriteSession`, `Tuple`, `NakshaContext`, `XyzNs`. |
+| `naksha.model.objects` | Admin and feature types such as `NakshaFeature`, `NakshaCollection`, `NakshaStorage`, `NakshaCatalog`, `NakshaTx`, and the member/index definitions. |
+| `naksha.model.request` | Request and response types used with sessions (for example `WriteRequest`, `Response`, `SuccessResponse`). |
+| `naksha.model.mom` | Map Object Model namespace proxies (`MomMetaNs`, `MomDeltaNs`). |
+| `naksha.geo` | GeoJSON proxies (`SpFeature`, `SpPoint`, `SpPolygon`, ...) and geometry helpers (`GeoUtil`, `HereTile`). |
+| `naksha.jbon` | JBON2 binary encoding (`JbEncoder`, `JbDecoder`, `JbBook`, `JbBookBuilder`). |
+
+When adding a proxy or enumeration, follow the `naksha-proxy` skill and the conventions in this README.
+
+## Build and test
+Targets are JVM and JS (see `build.gradle.kts`).
+```bash
+./gradlew :here-naksha-lib-base:jvmTest
+./gradlew :here-naksha-lib-base:jsNodeTest
+```
+Tests in this module do not need PostgreSQL. See the root [README](../README.md#testing) for the full test setup.
